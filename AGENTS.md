@@ -61,3 +61,6 @@ deploys only after they pass on `main`.
 - GitHub Issues are the backlog (see `TASKS.md`).
 - Things that need a human: anything affecting the Worker deployment or secrets, and
   confirming the live site still shows the charts and existing weights after a UI change.
+
+## Finishing a task
+When you finish a build or any multi-step task, end your final message with a "Manual steps for the owner" section: a numbered list of anything Mike still has to do (commit, push, deploy, decide, test), or "None".
