@@ -5,7 +5,7 @@ import {
   SEED_ACTUAL, X_TICKS_ALL, dateToWeek, weekToDate, fmtDateLocal, fmtShort,
   fmtAge, fmtAgeShort, makeXS, makeYS, toD, bandPath, buildBand,
   lastWith, HALF_GROWN_W, fitDogs, computeYDomain,
-  trendLinePath, layoutRightLabels, snapTooltip,
+  trendLinePath, layoutRightLabels, snapTooltip, parseWeight, weekAccepted,
 } from "./growth.js";
 
 // ── SVG accent colors (chart lines/dots – non-text, no contrast req) ─────────
@@ -264,25 +264,25 @@ export default function GrowthChart() {
   const rightLabels = layoutRightLabels(dogFits, yS, { luke: LUKE, leia: LEIA });
 
   // ── Form validation ──
-  const lukeNum = parseFloat(lukeStr);
-  const leiaNum = parseFloat(leiaStr);
-  const lukeOk = Number.isFinite(lukeNum) && lukeNum > 0;
-  const leiaOk = Number.isFinite(leiaNum) && leiaNum > 0;
+  const lukeNum = parseWeight(lukeStr);
+  const leiaNum = parseWeight(leiaStr);
+  const lukeOk = lukeNum != null;
+  const leiaOk = leiaNum != null;
   const dateOk =
     /^\d{4}-\d{2}-\d{2}$/.test(dateStr) &&
     !Number.isNaN(new Date(dateStr).getTime());
-  const canAdd = dateOk && (lukeOk || leiaOk);
   const previewWeek = dateOk
     ? dateToWeek(new Date(dateStr + "T12:00:00"))
     : null;
+  const canAdd = dateOk && weekAccepted(previewWeek) && (lukeOk || leiaOk);
 
   const handleAdd = () => {
     if (!canAdd) return;
     const [y, m, d] = dateStr.split("-").map(Number);
     const week = dateToWeek(new Date(y, m - 1, d, 12, 0, 0));
     const entry = { week };
-    if (lukeOk) entry.luke = Math.round(lukeNum * 10) / 10;
-    if (leiaOk) entry.leia = Math.round(leiaNum * 10) / 10;
+    if (lukeOk) entry.luke = lukeNum;
+    if (leiaOk) entry.leia = leiaNum;
     setActual((prev) => [...prev, entry].sort((a, b) => a.week - b.week));
     setLukeStr("");
     setLeiaStr("");
