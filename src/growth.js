@@ -9,7 +9,7 @@ export const fmtShort = (d) =>
   d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 export const fmtAge = (weeks) => {
-  const totalDays = Math.round(weeks * 7);
+  const totalDays = Math.max(0, Math.round(weeks * 7));
   const months = Math.floor(totalDays / 30);
   const rem = totalDays - months * 30;
   const wks = Math.floor(rem / 7);
@@ -23,7 +23,7 @@ export const fmtAge = (weeks) => {
 };
 
 export const fmtAgeShort = (weeks) => {
-  const totalDays = Math.round(weeks * 7);
+  const totalDays = Math.max(0, Math.round(weeks * 7));
   const months = Math.floor(totalDays / 30);
   const rem = totalDays - months * 30;
   const wks = Math.floor(rem / 7);
@@ -55,8 +55,11 @@ export const CW = VW - PL - PR,
   CH = VH - PT - PB;
 
 // y-scale depends on visible data domain; x-scale depends on zoom view
-export const makeYS = (dMin, dMax) => (v) => PT + CH - ((v - dMin) / (dMax - dMin)) * CH;
-export const makeXS = (min, max) => (w) => PL + ((w - min) / (max - min)) * CW;
+// A zero-width domain (e.g. dMin === dMax) would divide by zero → NaN in paths;
+// treat it as a span of 1 so everything lands on one finite line.
+const span = (lo, hi) => (hi - lo) || 1;
+export const makeYS = (dMin, dMax) => (v) => PT + CH - ((v - dMin) / span(dMin, dMax)) * CH;
+export const makeXS = (min, max) => (w) => PL + ((w - min) / span(min, max)) * CW;
 
 export const toD = (pts, xS, yS) =>
   pts
@@ -227,6 +230,7 @@ export const buildBand = (fit) => {
 
 // Linear-interpolate a piecewise band array (sorted by week) at week w.
 export const interpBand = (arr, w) => {
+  if (!arr.length) return NaN;
   if (w <= arr[0].w) return arr[0].v;
   const last = arr[arr.length - 1];
   if (w >= last.w) return last.v;
@@ -372,3 +376,23 @@ export const snapTooltip = (
     leiaIsActual: snapEntry != null && snapEntry.leia != null,
   };
 };
+
+// ── Entry-form parsing ───────────────────────────────────────────────────────
+// Limits the Worker enforces on PUT (worker/src/index.js): week 0..520 and
+// weights > 0 and <= 400. Weights are stored rounded to 0.1 lb.
+export const MAX_ENTRY_WEIGHT = 400;
+export const MAX_ENTRY_WEEK = 520;
+
+// Strict weight parse: a plain decimal ("12", "12.5", ".5"), nothing else.
+// parseFloat would accept "12abc" as 12 and "1,5" as 1. Returns the value
+// rounded to 0.1, or null when it is not a number the Worker would accept.
+export const parseWeight = (str) => {
+  const s = String(str ?? "").trim();
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(s)) return null;
+  const v = Math.round(parseFloat(s) * 10) / 10;
+  return v > 0 && v <= MAX_ENTRY_WEIGHT ? v : null;
+};
+
+// True when a week is one the Worker will accept (dates before birth are not).
+export const weekAccepted = (week) =>
+  Number.isFinite(week) && week >= 0 && week <= MAX_ENTRY_WEEK;

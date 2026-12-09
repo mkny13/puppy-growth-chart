@@ -5,6 +5,7 @@ import {
   bandSpread, buildBand, interpBand, makeXS, makeYS, toD, bandPath,
   lastWith, fitDogs, computeYDomain,
   trendLinePath, layoutRightLabels, snapTooltip, MIN_LABEL_GAP,
+  parseWeight, weekAccepted, BIRTH,
   MATURITY_K, MATURITY_T0, HALF_GROWN_W, X_ABS_MAX, PL, CW, PT, CH, SEED_ACTUAL,
 } from '../src/growth.js';
 
@@ -275,5 +276,138 @@ describe('chart path / label / tooltip helpers', () => {
     it('returns null with no fit and no row', () => {
       expect(snapTooltip(rows, { luke: null, leia: null }, 8, 80, 0, 10, xS)).toBeNull();
     });
+  });
+});
+
+// ── Bug scan #105: boundary probes ──────────────────────────────────────────
+describe('bug scan: dates and DST', () => {
+  it('form dates (noon) map back to the same calendar day across the year', () => {
+    for (let i = 0; i < 400; i++) {
+      const d = new Date(2026, 0, 1 + i, 12, 0, 0);
+      expect(fmtDateLocal(weekToDate(dateToWeek(d)))).toBe(fmtDateLocal(d));
+    }
+  });
+  it('weekToDate of a stored week is not shifted by a DST hour', () => {
+    const w = dateToWeek(new Date(2026, 5, 1, 12));
+    expect(weekToDate(w).getDate()).toBe(1);
+  });
+  it('fmtAge / fmtAgeShort at boundaries', () => {
+    expect(fmtAge(0)).toBe('0 days');
+    expect(fmtAgeShort(0)).toBe('0d');
+    expect(fmtAge(1)).toBe('1 week');
+    expect(fmtAge(0.14)).toBe('1 day');
+    expect(fmtAgeShort(30 / 7)).toBe('1mo');
+    expect(fmtAge(365 / 7)).toBe('12 months, 5 days');
+    expect(fmtAgeShort(52)).not.toMatch(/NaN/);
+  });
+  it('fmtAge / fmtAgeShort never emit NaN/negative text for negative weeks', () => {
+    for (const w of [-0.5, -1, -5]) {
+      expect(fmtAge(w)).not.toMatch(/NaN|-/);
+      expect(fmtAgeShort(w)).not.toMatch(/NaN|-/);
+    }
+  });
+});
+
+describe('bug scan: degenerate scales', () => {
+  it('makeYS / makeXS with equal bounds stay finite', () => {
+    expect(Number.isFinite(makeYS(10, 10)(10))).toBe(true);
+    expect(Number.isFinite(makeXS(5, 5)(5))).toBe(true);
+    expect(toD([{ w: 1, v: 2 }], makeXS(1, 1), makeYS(2, 2))).not.toMatch(/NaN|Infinity/);
+  });
+});
+
+describe('bug scan: fitting edge cases', () => {
+  it('refAdultWeight with no points is null', () => {
+    expect(refAdultWeight([])).toBeNull();
+  });
+  it('fitDog([]) is null; fitDogs([]) has no fits', () => {
+    expect(fitDog([])).toBeNull();
+    expect(fitDogs([])).toEqual({ luke: null, leia: null });
+  });
+  it('fitDog with one point or all points at one week is finite', () => {
+    for (const p of [pts([[12, 20]]), pts([[12, 20], [12, 20.5], [12, 19]])]) {
+      const f = fitDog(p);
+      expect(Number.isFinite(f.A) && Number.isFinite(f.k) && Number.isFinite(f.lo) && Number.isFinite(f.hi)).toBe(true);
+      expect(f.lo).toBeLessThanOrEqual(f.hi);
+      expect(Number.isFinite(f.fn(30))).toBe(true);
+    }
+  });
+  it('fitDogs with only one dog present', () => {
+    const f = fitDogs([{ week: 10, luke: 17 }, { week: 12, luke: 21 }]);
+    expect(f.luke).not.toBeNull();
+    expect(f.leia).toBeNull();
+    const g = fitDogs([{ week: 10, leia: 12 }]);
+    expect(g.luke).toBeNull();
+    expect(g.leia).not.toBeNull();
+  });
+  it('fitDog with a zero weight stays finite', () => {
+    const f = fitDog(pts([[10, 0], [12, 0]]));
+    expect(Number.isFinite(f.A)).toBe(true);
+    expect(Number.isFinite(f.fn(20))).toBe(true);
+  });
+});
+
+describe('bug scan: computeYDomain / band / lookups', () => {
+  const noBands = { luke: null, leia: null };
+  it('computeYDomain with no data returns a default domain', () => {
+    expect(computeYDomain([], { luke: null, leia: null }, noBands, 0, 52)).toEqual({ domainMin: 0, domainMax: 72 });
+  });
+  it('computeYDomain with a single weight is a non-degenerate finite domain', () => {
+    const d = computeYDomain([{ week: 10, luke: 17 }], { luke: null, leia: null }, noBands, 0, 52);
+    expect(d.domainMax).toBeGreaterThan(d.domainMin);
+    expect(Number.isFinite(d.domainMin) && Number.isFinite(d.domainMax)).toBe(true);
+  });
+  it('computeYDomain with a single weight and a zero-width view is non-degenerate', () => {
+    const d = computeYDomain([{ week: 10, luke: 17 }], { luke: null, leia: null }, noBands, 10, 10);
+    expect(d.domainMax).toBeGreaterThan(d.domainMin);
+  });
+  it('computeYDomain with a fit and a single weight is finite', () => {
+    const fits = fitDogs([{ week: 10, luke: 17 }]);
+    const bands = { luke: buildBand(fits.luke), leia: null };
+    const d = computeYDomain([{ week: 10, luke: 17 }], fits, bands, 0, 52);
+    expect(d.domainMax).toBeGreaterThan(d.domainMin);
+    expect(Number.isFinite(d.domainMin)).toBe(true);
+  });
+  it('interpBand before/after range and on an empty array', () => {
+    const arr = [{ w: 10, v: 1 }, { w: 20, v: 3 }];
+    expect(interpBand(arr, 0)).toBe(1);
+    expect(interpBand(arr, 99)).toBe(3);
+    expect(interpBand(arr, 15)).toBe(2);
+    expect(() => interpBand([], 5)).not.toThrow();
+    expect(Number.isNaN(interpBand([], 5))).toBe(true);
+  });
+  it('lastWith with no matching rows is null', () => {
+    expect(lastWith([], 'luke')).toBeNull();
+    expect(lastWith([{ week: 1, leia: 3 }], 'luke')).toBeNull();
+    expect(lastWith([{ week: 1, luke: 0 }], 'luke')).toEqual({ week: 1, luke: 0 });
+  });
+  it('snapTooltip with empty input and no fits is null', () => {
+    expect(snapTooltip([], { luke: null, leia: null }, 10, 100, 0, 52, makeXS(0, 52))).toBeNull();
+  });
+  it('layoutRightLabels with no fits is empty', () => {
+    expect(layoutRightLabels({ luke: null, leia: null }, makeYS(0, 72), { luke: 'a', leia: 'b' })).toEqual([]);
+  });
+});
+
+describe('bug scan: entry parsing', () => {
+  it('accepts plain decimals and rounds to 0.1', () => {
+    expect(parseWeight('12')).toBe(12);
+    expect(parseWeight(' 12.54 ')).toBe(12.5);
+    expect(parseWeight('.5')).toBe(0.5);
+    expect(parseWeight('400')).toBe(400);
+  });
+  it('rejects partial numbers, comma decimals, empty, zero, negative, >400', () => {
+    for (const s of ['12abc', '1,5', '', '  ', '0', '0.04', '-3', '400.1', '1e2', 'NaN', 'Infinity', '1.2.3', null, undefined])
+      expect(parseWeight(s)).toBeNull();
+  });
+  it('weekAccepted mirrors the Worker range (dates before birth are refused)', () => {
+    expect(weekAccepted(dateToWeek(new Date(2026, 1, 15, 12)))).toBe(false);
+    expect(weekAccepted(dateToWeek(new Date(BIRTH.getFullYear(), 1, 16, 12)))).toBe(true);
+    expect(weekAccepted(521)).toBe(false);
+    expect(weekAccepted(NaN)).toBe(false);
+  });
+  it('fmtAge clamps negative weeks to 0 instead of wrapping around', () => {
+    expect(fmtAge(-0.5)).toBe('0 days');
+    expect(fmtAgeShort(-0.5)).toBe('0d');
   });
 });
