@@ -28,8 +28,7 @@ const MAX_RETRIES = 3;
 const isAllowedOrigin = (origin, env) =>
   origin === env.ALLOWED_ORIGIN ||
   // Local dev (vite at localhost) is allowed in addition to the production origin.
-  origin.startsWith('http://localhost:') ||
-  origin.startsWith('http://127.0.0.1:');
+  /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(origin);
 
 const corsHeaders = (origin) => ({
   'Access-Control-Allow-Origin': origin,
@@ -69,7 +68,7 @@ const MAX_WEEK = 520;
 const MAX_WEIGHT = 400;
 
 export const validateBody = (body) => {
-  if (!body || typeof body !== 'object') return 'body must be an object';
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'body must be an object';
   if (!Array.isArray(body.entries)) return 'entries must be an array';
   if (body.entries.length > 5000) return 'too many entries';
   for (const e of body.entries) {
@@ -115,6 +114,9 @@ const fetchData = async (env) => {
   if (res.status === 404) return { data: null, sha: null };
   if (!res.ok) throw new Error(`GitHub GET ${res.status}: ${await res.text()}`);
   const meta = await res.json();
+  if (typeof meta?.content !== 'string' || !meta.content) {
+    throw new Error('weights.json content missing or empty');
+  }
   const text = decodeContent(meta.content);
   let parsed;
   try { parsed = JSON.parse(text); }
@@ -149,7 +151,10 @@ const putData = async (env, body, sha) => {
 
 const handleGet = async (env, headers) => {
   const { data } = await fetchData(env);
-  const payload = data || { version: 1, updated: null, entries: [] };
+  const payload =
+    data && typeof data === 'object' && !Array.isArray(data) && Array.isArray(data.entries)
+      ? data
+      : { version: 1, updated: null, entries: [] };
   return json(payload, 200, headers);
 };
 

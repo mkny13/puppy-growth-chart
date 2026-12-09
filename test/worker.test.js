@@ -124,9 +124,16 @@ describe('auth', () => {
     }
   });
   it('does not allow look-alike origins', async () => {
-    for (const origin of ['http://localhost.evil.com', 'https://mkny13.github.io.evil.com']) {
+    for (const origin of [
+      'http://localhost.evil.com',
+      'https://mkny13.github.io.evil.com',
+      'http://localhost:80@evil.example',
+      'http://127.0.0.1:80@evil.example',
+      'http://localhost:evil',
+    ]) {
       const r = await call(req('GET', { origin }));
       expect(r.status).toBe(403);
+      expect(r.headers.get('Access-Control-Allow-Origin')).toBeNull();
     }
   });
 });
@@ -148,9 +155,9 @@ describe('GET /api/data', () => {
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({ version: 1, updated: null, entries: [] });
   });
-  it('decodes UTF-8 content', async () => {
-    fetchMock.mockResolvedValueOnce(res(200, ghFile({ version: 1, updated: 'é☃', entries: [] })));
-    expect((await (await call(req('GET'))).json()).updated).toBe('é☃');
+  it('decodes UTF-8 content (including multi-byte and 4-byte emoji)', async () => {
+    fetchMock.mockResolvedValueOnce(res(200, ghFile({ version: 1, updated: 'é☃🐶日本語', entries: [] })));
+    expect((await (await call(req('GET'))).json()).updated).toBe('é☃🐶日本語');
   });
   it('maps GitHub errors to 502', async () => {
     fetchMock.mockResolvedValueOnce(res(500, 'boom'));
@@ -164,9 +171,33 @@ describe('GET /api/data', () => {
     expect(r.status).toBe(502);
     expect(await r.json()).toEqual({ error: 'upstream' });
   });
-  it('rejects unsupported methods', async () => {
+  it('maps non-JSON GitHub 200 response to 502', async () => {
+    fetchMock.mockResolvedValueOnce(res(200, '<html>bad gateway</html>'));
+    const r = await call(req('GET'));
+    expect(r.status).toBe(502);
+    expect(await r.json()).toEqual({ error: 'upstream' });
+  });
+  it('maps GitHub 200 with missing or empty content to 502', async () => {
+    for (const meta of [{ ...ghFixture, sha: 's', content: undefined }, { ...ghFixture, sha: 's', content: '' }]) {
+      fetchMock.mockResolvedValueOnce(res(200, meta));
+      const r = await call(req('GET'));
+      expect(r.status).toBe(502);
+      expect(await r.json()).toEqual({ error: 'upstream' });
+    }
+  });
+  it('normalizes valid non-object or missing-entries JSON from GitHub to empty payload', async () => {
+    for (const badShape of [null, [], {}, '"hello"']) {
+      fetchMock.mockResolvedValueOnce(res(200, ghFile(badShape, 's')));
+      const r = await call(req('GET'));
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ version: 1, updated: null, entries: [] });
+    }
+  });
+  it('rejects unsupported methods with CORS headers', async () => {
     const r = await call(req('DELETE'));
     expect(r.status).toBe(405);
+    expect(r.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN);
+    expect(r.headers.get('Access-Control-Allow-Methods')).toContain('PUT');
   });
 });
 
@@ -225,6 +256,16 @@ describe('PUT /api/data', () => {
     const r = await call(req('PUT', { body: { entries } }));
     expect(r.status).toBe(502);
   });
+  it('maps a GitHub GET failure mid-retry to 502', async () => {
+    fetchMock
+      .mockResolvedValueOnce(res(200, ghFile({}, 'a')))
+      .mockResolvedValueOnce(res(409, {}))
+      .mockResolvedValueOnce(res(500, 'get failed'));
+    const r = await call(req('PUT', { body: { entries } }));
+    expect(r.status).toBe(502);
+    expect(await r.json()).toEqual({ error: 'upstream' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
 
   it('drops unknown entry keys and null dog values from the commit', async () => {
     fetchMock.mockResolvedValueOnce(res(200, ghFile({}, 'a'))).mockResolvedValueOnce(res(200, {}));
@@ -249,6 +290,8 @@ describe('PUT /api/data', () => {
     const bad = {
       'invalid json': '{oops',
       'non-object body': 'null',
+      'array body': [],
+      'non-empty array body': [{ week: 1 }],
       'missing entries': {},
       'entries not an array': { entries: 'x' },
       'too many entries': { entries: Array.from({ length: 5001 }, () => ({ week: 1 })) },
@@ -259,8 +302,11 @@ describe('PUT /api/data', () => {
       'string luke': { entries: [{ week: 1, luke: '5' }] },
       'string leia': { entries: [{ week: 1, leia: '5' }] },
       'negative week': { entries: [{ week: -1 }] },
+      'week over 520': { entries: [{ week: 520.0001 }] },
       'huge week': { entries: [{ week: 9999 }] },
       'zero luke': { entries: [{ week: 1, luke: 0 }] },
+      'luke over 400': { entries: [{ week: 1, luke: 400.0001 }] },
+      'leia over 400': { entries: [{ week: 1, leia: 400.0001 }] },
       'huge leia': { entries: [{ week: 1, leia: 5000 }] },
     };
     for (const [name, body] of Object.entries(bad)) {
@@ -270,6 +316,25 @@ describe('PUT /api/data', () => {
         expect(fetchMock).not.toHaveBeenCalled();
       });
     }
+    it('accepts boundary values (empty entries, week 0 and 520, weight 400, duplicate weeks)', async () => {
+      for (const validEntries of [
+        [],
+        [{ week: 0, luke: 400, leia: 400 }, { week: 520, luke: 0.01 }],
+        [{ week: 10, luke: 5 }, { week: 10, leia: 6 }],
+      ]) {
+        fetchMock.mockResolvedValueOnce(res(404, {})).mockResolvedValueOnce(res(200, {}));
+        const r = await call(req('PUT', { body: { entries: validEntries } }));
+        expect(r.status).toBe(200);
+      }
+    });
+    it('rejects NaN and Infinity when validateBody is called directly', () => {
+      for (const badVal of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+        expect(validateBody({ entries: [{ week: badVal }] })).toBe('week must be a number');
+        expect(validateBody({ entries: [{ week: 1, luke: badVal }] })).toBe('luke must be a number');
+        expect(validateBody({ entries: [{ week: 1, leia: badVal }] })).toBe('leia must be a number');
+      }
+      expect(validateBody([])).toBe('body must be an object');
+    });
     it('accepts a missing dog value (null/undefined)', async () => {
       fetchMock.mockResolvedValueOnce(res(404, {})).mockResolvedValueOnce(res(200, {}));
       const r = await call(req('PUT', { body: { entries: [{ week: 1, luke: null }, { week: 2 }] } }));
