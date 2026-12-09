@@ -112,10 +112,12 @@ export default function GrowthChart() {
   const skipNextSaveRef = useRef(false); // skips the next save effect after a remote-driven setActual
   const pendingWriteRef = useRef(false); // a PUT is in flight or scheduled
   const dirtyRef = useRef(false); // local state has unflushed edits
+  const saveSeqRef = useRef(0); // monotonic counter of local edits
+  const inFlightRef = useRef(null); // serializes PUTs
   const saveTimerRef = useRef(null);
   const actualRef = useRef(actual); // always-current snapshot for async handlers
   const syncState = useMemo(
-    () => ({ lastSyncedRef, dirtyRef, pendingWriteRef, setSyncStatus }),
+    () => ({ lastSyncedRef, dirtyRef, pendingWriteRef, saveSeqRef, inFlightRef, setSyncStatus }),
     [],
   );
 
@@ -147,6 +149,7 @@ export default function GrowthChart() {
     }
 
     clearTimeout(saveTimerRef.current);
+    saveSeqRef.current += 1;
     pendingWriteRef.current = true;
     dirtyRef.current = true;
     setSyncStatus("syncing…");

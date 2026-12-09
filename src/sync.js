@@ -20,20 +20,43 @@ export const makeRemote = (workerUrl, appKey, fetchImpl = (...a) => fetch(...a))
 };
 
 // Pushes entries to the Worker and records the outcome on the shared refs.
-// state: { lastSyncedRef, dirtyRef, pendingWriteRef, setSyncStatus }
+// state: { lastSyncedRef, dirtyRef, pendingWriteRef, setSyncStatus, saveSeqRef?, inFlightRef? }
 export const pushEntries = async (putData, entries, state) => {
-  const { lastSyncedRef, dirtyRef, pendingWriteRef, setSyncStatus } = state;
+  const { lastSyncedRef, dirtyRef, pendingWriteRef, setSyncStatus, saveSeqRef, inFlightRef } = state;
   pendingWriteRef.current = true;
-  try {
-    const res = await putData(entries);
-    lastSyncedRef.current = res.updated || null;
-    dirtyRef.current = false;
-    setSyncStatus("synced");
-  } catch {
-    setSyncStatus("offline");
-  } finally {
-    pendingWriteRef.current = false;
+  const seqAtStart = saveSeqRef?.current ?? 0;
+
+  const run = async () => {
+    try {
+      const res = await putData(entries);
+      if (res?.updated) {
+        lastSyncedRef.current = res.updated;
+      }
+      if ((saveSeqRef?.current ?? 0) === seqAtStart) {
+        dirtyRef.current = false;
+        setSyncStatus("synced");
+      }
+    } catch {
+      if ((saveSeqRef?.current ?? 0) === seqAtStart) {
+        setSyncStatus("offline");
+      }
+    } finally {
+      if ((saveSeqRef?.current ?? 0) === seqAtStart) {
+        pendingWriteRef.current = false;
+      }
+    }
+  };
+
+  const prev = inFlightRef?.current;
+  const next = (prev ? prev.then(run, run) : run()).finally(() => {
+    if (inFlightRef && inFlightRef.current === next) {
+      inFlightRef.current = null;
+    }
+  });
+  if (inFlightRef) {
+    inFlightRef.current = next;
   }
+  await next;
 };
 
 // Handles focus / visibility refresh: pushes unflushed local edits if dirty,
@@ -56,7 +79,7 @@ export const refreshFromRemote = async (
   }
   try {
     const remote = await fetchData();
-    if (isCancelled?.()) return;
+    if (isCancelled?.() || state.pendingWriteRef.current || state.dirtyRef.current) return;
     if (
       remote?.updated &&
       remote.updated !== state.lastSyncedRef.current &&
