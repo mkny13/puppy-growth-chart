@@ -420,4 +420,16 @@ describe("makeCoalescedRefresh", () => {
     expect(await refresh()).toBe("ok");
     expect(fn).toHaveBeenCalledTimes(2);
   });
+
+  it("handles a fn that returns undefined without throwing", async () => {
+    let now = 0;
+    const fn = vi.fn(() => undefined);
+    const refresh = makeCoalescedRefresh(fn, { minIntervalMs: 2000, now: () => now });
+    await expect(refresh()).resolves.toBeUndefined();
+    expect(refresh()).toBeUndefined();
+    expect(fn).toHaveBeenCalledTimes(1);
+    now += 2000;
+    await expect(refresh()).resolves.toBeUndefined();
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
 });

@@ -193,7 +193,7 @@ export default function GrowthChart() {
   useEffect(() => {
     if (!SYNC_ENABLED) return;
     let cancelled = false;
-    const refresh = () => {
+    const refresh = () =>
       refreshFromRemote(
         {
           fetchData: remoteFetch,
@@ -207,7 +207,6 @@ export default function GrowthChart() {
         },
         syncState,
       );
-    };
     // Coalesce the focus + visibilitychange pair so a tab switch that fires
     // both sends a single GET to the Worker instead of two.
     const coalescedRefresh = makeCoalescedRefresh(refresh, {

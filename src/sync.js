@@ -77,7 +77,7 @@ export const makeCoalescedRefresh = (
     if (inFlight) return inFlight;
     if (now() - lastStart < minIntervalMs) return undefined;
     lastStart = now();
-    const promise = fn(...args);
+    const promise = Promise.resolve(fn(...args));
     // The coalesced promise is the settled one: every caller shares it, and
     // nothing floats (a rejected fn is still observed by the caller).
     const settled = promise.finally(() => {
