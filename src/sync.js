@@ -59,6 +59,35 @@ export const pushEntries = async (putData, entries, state) => {
   await next;
 };
 
+// Coalesces refresh-like calls so overlapping or closely-spaced invocations
+// (e.g. focus + visibilitychange firing together on tab return) collapse into
+// a single remote GET:
+// - a call made while one is in flight returns that call's promise;
+// - a call starting within minIntervalMs of the last call's start is skipped;
+// - a rejected fn never leaves the wrapper stuck (in-flight state clears on
+//   settle, so the next call runs fn again).
+export const makeCoalescedRefresh = (
+  fn,
+  { minIntervalMs = 2000, now = Date.now } = {},
+) => {
+  let inFlight = null;
+  let lastStart = -Infinity;
+
+  return (...args) => {
+    if (inFlight) return inFlight;
+    if (now() - lastStart < minIntervalMs) return undefined;
+    lastStart = now();
+    const promise = fn(...args);
+    // The coalesced promise is the settled one: every caller shares it, and
+    // nothing floats (a rejected fn is still observed by the caller).
+    const settled = promise.finally(() => {
+      if (inFlight === settled) inFlight = null;
+    });
+    inFlight = settled;
+    return settled;
+  };
+};
+
 // Handles focus / visibility refresh: pushes unflushed local edits if dirty,
 // otherwise fetches the latest remote data and applies it if newer.
 // Skips UI state updates if isCancelled returns true after an await.

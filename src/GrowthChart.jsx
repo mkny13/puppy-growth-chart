@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { makeRemote, pushEntries, refreshFromRemote } from "./sync.js";
+import {
+  makeRemote,
+  makeCoalescedRefresh,
+  pushEntries,
+  refreshFromRemote,
+} from "./sync.js";
 import {
   X_ABS_MIN, X_ABS_MAX, VW, VH, PL, PT, CW, CH,
   SEED_ACTUAL, X_TICKS_ALL, dateToWeek, weekToDate, fmtDateLocal, fmtShort,
@@ -203,14 +208,19 @@ export default function GrowthChart() {
         syncState,
       );
     };
+    // Coalesce the focus + visibilitychange pair so a tab switch that fires
+    // both sends a single GET to the Worker instead of two.
+    const coalescedRefresh = makeCoalescedRefresh(refresh, {
+      minIntervalMs: 2000,
+    });
     const onVis = () => {
-      if (document.visibilityState === "visible") refresh();
+      if (document.visibilityState === "visible") coalescedRefresh();
     };
-    window.addEventListener("focus", refresh);
+    window.addEventListener("focus", coalescedRefresh);
     document.addEventListener("visibilitychange", onVis);
     return () => {
       cancelled = true;
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("focus", coalescedRefresh);
       document.removeEventListener("visibilitychange", onVis);
     };
   }, [syncState]);

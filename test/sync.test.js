@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
-import { makeRemote, pushEntries, refreshFromRemote } from "../src/sync.js";
+import {
+  makeRemote,
+  makeCoalescedRefresh,
+  pushEntries,
+  refreshFromRemote,
+} from "../src/sync.js";
 
 const URL_BASE = "https://example.test";
 const ok = (body) => ({ ok: true, status: 200, json: async () => body });
@@ -356,5 +361,63 @@ describe("refreshFromRemote", () => {
     expect(applyRemote).not.toHaveBeenCalled();
     expect(state.lastSyncedRef.current).toBe("2026-01-01");
     expect(state.setSyncStatus).not.toHaveBeenCalledWith("synced");
+  });
+});
+
+describe("makeCoalescedRefresh", () => {
+  it("runs fn once for two back-to-back calls and returns the same promise", async () => {
+    const fn = vi.fn().mockResolvedValue("ok");
+    const refresh = makeCoalescedRefresh(fn);
+    const first = refresh();
+    const second = refresh();
+    expect(second).toBe(first);
+    await expect(first).resolves.toBe("ok");
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the in-flight promise to a call made while one is in flight", async () => {
+    let resolve;
+    const fn = vi
+      .fn()
+      .mockImplementation(() => new Promise((r) => { resolve = r; }));
+    const refresh = makeCoalescedRefresh(fn);
+    const first = refresh();
+    const second = refresh();
+    expect(second).toBe(first);
+    expect(fn).toHaveBeenCalledTimes(1);
+    resolve("done");
+    await expect(first).resolves.toBe("done");
+    await expect(second).resolves.toBe("done");
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips a call within minIntervalMs and runs fn again after it (injected now)", async () => {
+    let now = 0;
+    const fn = vi.fn().mockResolvedValue("ok");
+    const refresh = makeCoalescedRefresh(fn, { minIntervalMs: 2000, now: () => now });
+    await refresh();
+    expect(fn).toHaveBeenCalledTimes(1);
+    const skipped = refresh();
+    expect(skipped).toBeUndefined();
+    expect(fn).toHaveBeenCalledTimes(1);
+    now += 2000;
+    await refresh();
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not stay stuck after fn rejects", async () => {
+    let now = 0;
+    const fn = vi.fn().mockRejectedValueOnce(new Error("boom")).mockResolvedValue("ok");
+    const refresh = makeCoalescedRefresh(fn, { minIntervalMs: 2000, now: () => now });
+    let err;
+    try {
+      await refresh();
+    } catch (e) {
+      err = e;
+    }
+    expect(err?.message).toBe("boom");
+    now += 2000;
+    expect(await refresh()).toBe("ok");
+    expect(fn).toHaveBeenCalledTimes(2);
   });
 });
