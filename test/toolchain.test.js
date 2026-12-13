@@ -95,3 +95,56 @@ describe('ESLint configuration: no-unused-vars and complexity rules (issue #85)'
     expect(threshold).toBeLessThanOrEqual(20);
   });
 });
+
+describe('deploy.yml: data-only commits do not redeploy Pages (issue #110)', () => {
+  // Parses the workflow as plain text so no YAML dependency is needed.
+  const parseOnPush = (text) => {
+    const lines = text.split('\n');
+
+    // section: null | 'on' | 'push'
+    let section = null;
+    let inPathsIgnore = false;
+    const push = { branches: null, pathsIgnore: [] };
+    let workflowDispatch = false;
+
+    for (const line of lines) {
+      const indent = line.search(/\S|$/);
+      const key = line.trim();
+      if (indent === 0) {
+        section = key === 'on:' ? 'on' : null;
+        inPathsIgnore = false;
+        if (key === 'workflow_dispatch:') workflowDispatch = true;
+        continue;
+      }
+      if (section === 'push' && indent < 4) section = 'on';
+      if (section === 'on' && indent === 2) {
+        if (key === 'workflow_dispatch:') workflowDispatch = true;
+        section = key === 'push:' ? 'push' : 'on';
+        continue;
+      }
+      if (section === 'push' && indent === 4) {
+        inPathsIgnore = false;
+        if (key.startsWith('branches:')) {
+          push.branches = key.slice('branches:'.length).trim();
+        } else if (key.startsWith('paths-ignore:')) {
+          inPathsIgnore = true;
+        }
+        continue;
+      }
+      if (inPathsIgnore && indent >= 6 && key.startsWith('- ')) {
+        push.pathsIgnore.push(key.slice(2).trim().replace(/^['"]|['"]$/g, ''));
+      }
+    }
+
+    return { workflowDispatch, push };
+  };
+
+  it('keeps branches: [main] and workflow_dispatch, and paths-ignore lists data/weights.json', async () => {
+    const text = await readFile(resolve(repoRoot, '.github/workflows/deploy.yml'), 'utf8');
+    const { workflowDispatch, push } = parseOnPush(text);
+
+    expect(workflowDispatch).toBe(true);
+    expect(push.branches).toBe('[main]');
+    expect(push.pathsIgnore).toContain('data/weights.json');
+  });
+});
