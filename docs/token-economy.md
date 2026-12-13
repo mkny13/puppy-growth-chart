@@ -67,9 +67,11 @@ scope.
   dependency) and asserts `on.push` has `paths-ignore` containing
   `data/weights.json`, still has `branches: [main]`, and keeps
   `workflow_dispatch`.
-- `npm run verify` (eslint + vitest + vite build) passes, except the
-  pre-existing `test/security.test.js` (b) failure, which also fails on a
-  clean checkout and is unrelated to this change.
+- `npm run verify` (eslint + vitest + vite build) passes on a clean checkout and
+  in CI (including all 13 tests in `test/security.test.js`); the
+  `test/security.test.js` (b) failure observed in the Mahler worktree is a
+  worktree-specific artifact (`.agents/skills/lesson-cancellation-delegation/SKILL.md`
+  is tracked in git but absent on disk), not a pre-existing baseline failure.
 
 ## Data
 
