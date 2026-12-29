@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 SessionStart hook for Mahler coordination.
-Shows Mahler status, active runs, other sessions, claim/ship reminders.
+Shows Mahler status, active runs, other interactive sessions, and claim/ship reminders.
 """
 
 import json
@@ -10,41 +10,89 @@ import subprocess
 import sys
 from pathlib import Path
 
+PROJECT = "puppy-growth-chart"
 
-def run_cmd(cmd, cwd=None):
+
+def read_stdin_json():
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, timeout=5)
+        if sys.stdin.isatty():
+            return {}
+        raw = sys.stdin.read().strip()
+        if not raw:
+            return {}
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def run_cmd(cmd, cwd=None, timeout=5):
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, timeout=timeout)
         return result.stdout.strip(), result.stderr.strip(), result.returncode
-    except subprocess.TimeoutExpired:
-        return "", "timeout", 1
     except Exception as e:
         return "", str(e), 1
 
 
+def get_short_session_id(input_data):
+    raw_id = os.environ.get("CLAUDE_CODE_SESSION_ID") or input_data.get("session_id") or ""
+    return str(raw_id)[:8]
+
+
+def is_session_lease(holder, short_id):
+    if not holder or not short_id:
+        return False
+    tag = f"interactive:{short_id}"
+    return holder == tag or holder.endswith(f"/{tag}")
+
+
+def is_interactive_holder(holder):
+    return holder.startswith("interactive:") or "/interactive:" in holder
+
+
 def main():
-    # Exit-safe: never wedge the session
     try:
         repo_root = Path(__file__).resolve().parents[2]
-        project = "puppy-growth-chart"
+        input_data = read_stdin_json()
+        short_id = get_short_session_id(input_data)
 
-        # Show Mahler status
-        print(f"🐕 Mahler: {project}")
+        print(f"🐕 Mahler: {PROJECT}")
 
-        # Check for active runs
-        out, _, _ = run_cmd(["mahler", "list", project], cwd=repo_root)
-        if out:
-            print(f"Active runs:\n{out}")
+        out, _, code = run_cmd(
+            ["mahler", "status", "--project", PROJECT, "--json"],
+            cwd=repo_root,
+            timeout=5,
+        )
+        if code == 0 and out:
+            status = json.loads(out)
+            runs = status.get("runs", [])
+            if runs:
+                print("Active runs:")
+                for run in runs:
+                    number = run.get("number")
+                    role = run.get("role", "")
+                    platform = run.get("platform", "")
+                    details = ", ".join(part for part in (role, platform) if part)
+                    suffix = f" ({details})" if details else ""
+                    print(f"  #{number}{suffix}")
 
-        # Check for other sessions
-        out, _, _ = run_cmd(["mahler", "sessions", project], cwd=repo_root)
-        if out:
-            print(f"Other sessions:\n{out}")
+            other_sessions = [
+                lease
+                for lease in status.get("leases", [])
+                if is_interactive_holder(lease.get("holder", ""))
+                and not is_session_lease(lease.get("holder", ""), short_id)
+            ]
+            if other_sessions:
+                print("Other sessions:")
+                for lease in other_sessions:
+                    print(f"  #{lease.get('number')} ({lease.get('holder')})")
 
-        # Remind about claim/ship
-        print("Reminder: 'mahler claim puppy-growth-chart#N' before work, 'mahler ship puppy-growth-chart#N' when done")
-
+        print(
+            f"Reminder: 'mahler claim {PROJECT}#N' before work, "
+            f"'mahler ship {PROJECT}#N' when done"
+        )
     except Exception:
-        pass  # Exit-safe: never fail
+        pass
 
     sys.exit(0)
 
