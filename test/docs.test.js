@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const agentsMdPath = resolve(repoRoot, 'AGENTS.md');
+const claudeMdPath = resolve(repoRoot, 'CLAUDE.md');
 const srcDir = resolve(repoRoot, 'src');
 const testDir = resolve(repoRoot, 'test');
 
@@ -36,5 +37,15 @@ describe('AGENTS.md layout documentation', () => {
       const baseName = basename(file, '.test.js');
       expect(testEntry, `AGENTS.md test/ layout entry is missing test ${baseName} (${file})`).toContain(baseName);
     }
+  });
+
+  it('AGENTS.md is at most 150 lines', () => {
+    const lineCount = agentsMd.split('\n').length;
+    expect(lineCount, `AGENTS.md has ${lineCount} lines (max 150)`).toBeLessThanOrEqual(150);
+  });
+
+  it('CLAUDE.md is a one-line @AGENTS.md pointer', () => {
+    const claudeMd = readFileSync(claudeMdPath, 'utf8');
+    expect(claudeMd.trim()).toBe('@AGENTS.md');
   });
 });

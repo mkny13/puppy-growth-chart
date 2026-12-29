@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -16,6 +16,18 @@ function getTrackedFiles() {
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
+}
+
+// Reads a tracked file from disk, or from the git index if absent (e.g. skip-worktree in worktrees)
+function readTrackedFile(file) {
+  const fullPath = resolve(repoRoot, file);
+  if (existsSync(fullPath)) {
+    return readFileSync(fullPath, 'utf8');
+  }
+  return execFileSync('git', ['show', ':' + file], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
 }
 
 // Extracts hostname from an http(s) URL string
@@ -46,8 +58,7 @@ describe('security and surface area audit (issue #70)', () => {
 
     const matches = [];
     for (const file of filesToCheck) {
-      const fullPath = resolve(repoRoot, file);
-      const content = readFileSync(fullPath, 'utf8');
+      const content = readTrackedFile(file);
       for (const pattern of tokenPatterns) {
         if (content.includes(pattern)) {
           matches.push({ file, pattern });

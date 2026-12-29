@@ -26,8 +26,9 @@ npm ci && npm run verify     # eslint + vitest + vite build
 ```
 
 No network, secrets or credentials are needed, and none of it may touch the live Worker or
-GitHub. CI (`.github/workflows/ci.yml`) runs the same checks on every PR, and `deploy.yml`
-deploys only after they pass on `main`.
+GitHub. CI (`.github/workflows/ci.yml`) also runs `npm audit --audit-level=high` (networked,
+CI-only) alongside `npm run verify` on every PR, and `deploy.yml` deploys only after they pass
+on `main`.
 
 ## Hard rules
 
@@ -49,18 +50,15 @@ deploys only after they pass on `main`.
 - Work only in the assigned worktree on its `mahler/*` branch. Never switch branches in, or
   edit, the primary checkout.
 - A Mahler run ends after the change is committed, `npm run verify` passes, and the branch is
-  pushed; the conductor opens the PR, watches CI and merges. Interactive sessions finish with
-  `mahler ship <project>#N`.
+  pushed; the conductor opens the PR, watches CI and merges.
 - Interactive sessions: start from an issue, then `mahler claim puppy-growth-chart#N` before
   writing code. Work on branch `mahler/<N>-short-slug` in your own worktree. Long sessions
   run `mahler heartbeat puppy-growth-chart#N`; if you stop without shipping, run
   `mahler release puppy-growth-chart#N`. Finish with `mahler ship puppy-growth-chart#N`
   once pushed; put `Fixes #N` in any PR you open. Don't leave a PR open unhanded.
-- End a Mahler run with exactly one status line: `STATUS: DONE <summary>`,
-  `STATUS: NEEDS-YOU <question>`, `STATUS: BLOCKED <reason>` or `STATUS: YIELDED <handoff>`.
 - GitHub Issues are the backlog (see `TASKS.md`).
 - Things that need a human: anything affecting the Worker deployment or secrets, and
   confirming the live site still shows the charts and existing weights after a UI change.
 
 ## Finishing a task
-When you finish a build or any multi-step task, end your final message with a "Manual steps for the owner" section: a numbered list of anything Mike still has to do (commit, push, deploy, decide, test), or "None".
+When you finish a build or any multi-step task, end your final message with a "Manual steps for the owner" section: a numbered list of anything Mike still has to do (commit, push, deploy, decide, test), or "None". In a Mahler run, follow that section with exactly one `STATUS:` line as the very last line: `STATUS: DONE <summary>`, `STATUS: NEEDS-YOU <question>`, `STATUS: BLOCKED <reason>` or `STATUS: YIELDED <handoff>`.
