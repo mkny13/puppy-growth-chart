@@ -16,4 +16,15 @@ Tests: `test/growth.test.js` ("bug scan" blocks). Status: OK / fixed / not fixed
   - Empty / 0 / negative: already rejected, still are.
 - Date before birth (week < 0) or beyond 520 weeks: fixed — the Worker rejects such a week, so the whole PUT would 400; the Add button is now disabled (`weekAccepted`).
 
+# Bug scan: Add-weight form and browser storage (#129)
+
+Tests: `test/growth.test.js` (`parseEntryForm`, `rollDate`, `parseStoredEntries`, `parseColorPref`).
+
+- Invalid weight dropped silently (`src/GrowthChart.jsx:289`): fixed — `canAdd` only checked `lukeOk || leiaOk`, so a valid weight beside a non-empty invalid weight (e.g. Luke `"500"`, Leia `"30"`) saved only the valid one and cleared both fields. `parseEntryForm` now blocks the whole entry when any non-empty weight is invalid, and invalid non-empty inputs get `aria-invalid` and an error border.
+- Stale default date (`src/GrowthChart.jsx:96`): fixed — `dateStr` was initialized once on mount, so tabs left open past midnight saved weigh-ins on the previous day. `rollDate` now advances an untouched default date on window `focus` and `visibilitychange` to `visible` while preserving user-picked dates.
+- Future dates accepted (`src/GrowthChart.jsx:294`): fixed — `weekAccepted` allowed up to 520 weeks, so a mistyped future year was accepted and distorted the fit. `parseEntryForm` (and `max={today}` on the date input) now refuse dates after local `today`.
+- Malformed stored rows (`src/GrowthChart.jsx:90`): fixed — any non-empty array in `puppy-weights:v2` (e.g. `[null]`) was trusted and crashed `fitDogs`. `parseStoredEntries` now validates each row against `weekAccepted` and `(0, 400]` weights, falling back to `SEED_ACTUAL` only when nothing usable is stored.
+- Unguarded theme storage (`src/GrowthChart.jsx:102,228`): fixed — `puppy-color-pref` read/write had no `try/catch` (crashing when browser storage is blocked) and unknown values left the theme button label blank. Both calls are now wrapped in `try/catch` and `parseColorPref` defaults unknown/missing values to `"auto"`.
+- Deleted rows come back (`src/GrowthChart.jsx:90-93`): fixed — a stored `[]` fell through to `SEED_ACTUAL`, restoring seed weights after deleting all rows on an offline reload. `parseStoredEntries` now returns `[]` for a stored empty array so `SEED_ACTUAL` is used only when `parseStoredEntries` returns `null`.
+
 No unfixed defects to file.
