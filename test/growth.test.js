@@ -6,6 +6,7 @@ import {
   lastWith, fitDogs, computeYDomain,
   trendLinePath, layoutRightLabels, snapTooltip, MIN_LABEL_GAP,
   parseWeight, weekAccepted, BIRTH,
+  parseEntryForm, rollDate, parseStoredEntries, parseColorPref,
   MATURITY_K, MATURITY_T0, HALF_GROWN_W, X_ABS_MAX, PL, CW, PT, CH, SEED_ACTUAL,
 } from '../src/growth.js';
 
@@ -409,5 +410,107 @@ describe('bug scan: entry parsing', () => {
   it('fmtAge clamps negative weeks to 0 instead of wrapping around', () => {
     expect(fmtAge(-0.5)).toBe('0 days');
     expect(fmtAgeShort(-0.5)).toBe('0d');
+  });
+});
+
+// ── Bug scan #129: entry form, date rollover, storage parsing ───────────────
+describe('parseEntryForm', () => {
+  const today = '2026-06-01';
+  const expectedWeek = dateToWeek(new Date(2026, 5, 1, 12, 0, 0));
+
+  it('rejects entry when one weight is invalid beside a valid weight', () => {
+    expect(parseEntryForm({ dateStr: today, lukeStr: '500', leiaStr: '30', today })).toBeNull();
+    expect(parseEntryForm({ dateStr: today, lukeStr: '30', leiaStr: 'abc', today })).toBeNull();
+    expect(parseEntryForm({ dateStr: today, lukeStr: '0', leiaStr: '30', today })).toBeNull();
+  });
+
+  it('omits an empty weight field and requires at least one weight', () => {
+    expect(parseEntryForm({ dateStr: today, lukeStr: '', leiaStr: '30', today })).toEqual({
+      week: expectedWeek,
+      leia: 30,
+    });
+    expect(parseEntryForm({ dateStr: today, lukeStr: '25.54', leiaStr: '  ', today })).toEqual({
+      week: expectedWeek,
+      luke: 25.5,
+    });
+    expect(parseEntryForm({ dateStr: today, lukeStr: '', leiaStr: '', today })).toBeNull();
+    expect(parseEntryForm({ dateStr: today, lukeStr: '  ', leiaStr: '  ', today })).toBeNull();
+  });
+
+  it('accepts both weights when both are valid', () => {
+    expect(parseEntryForm({ dateStr: today, lukeStr: '25', leiaStr: '20', today })).toEqual({
+      week: expectedWeek,
+      luke: 25,
+      leia: 20,
+    });
+  });
+
+  it('accepts today, refuses tomorrow, and refuses dates before birth', () => {
+    expect(parseEntryForm({ dateStr: '2026-06-01', lukeStr: '25', leiaStr: '', today })).not.toBeNull();
+    expect(parseEntryForm({ dateStr: '2026-06-02', lukeStr: '25', leiaStr: '', today })).toBeNull();
+    expect(parseEntryForm({ dateStr: '2026-02-15', lukeStr: '25', leiaStr: '', today })).toBeNull();
+    expect(parseEntryForm({ dateStr: '2026-02-16', lukeStr: '25', leiaStr: '', today })).not.toBeNull();
+  });
+
+  it('refuses malformed or nonexistent calendar dates', () => {
+    expect(parseEntryForm({ dateStr: '', lukeStr: '25', leiaStr: '', today })).toBeNull();
+    expect(parseEntryForm({ dateStr: '2026-02-30', lukeStr: '25', leiaStr: '', today })).toBeNull();
+    expect(parseEntryForm({ dateStr: 'not-a-date', lukeStr: '25', leiaStr: '', today })).toBeNull();
+  });
+});
+
+describe('rollDate', () => {
+  it('moves an untouched default date to the new day', () => {
+    expect(rollDate('2026-06-01', '2026-06-01', '2026-06-02')).toBe('2026-06-02');
+  });
+
+  it('keeps a user-picked date', () => {
+    expect(rollDate('2026-05-28', '2026-06-01', '2026-06-02')).toBe('2026-05-28');
+  });
+});
+
+describe('parseStoredEntries', () => {
+  it('returns null for null, non-JSON, non-arrays, and arrays with no valid rows', () => {
+    expect(parseStoredEntries(null)).toBeNull();
+    expect(parseStoredEntries(undefined)).toBeNull();
+    expect(parseStoredEntries('not json')).toBeNull();
+    expect(parseStoredEntries('{}')).toBeNull();
+    expect(parseStoredEntries('[null]')).toBeNull();
+    expect(parseStoredEntries('[{"week":-1,"luke":10}]')).toBeNull();
+    expect(parseStoredEntries('[{"week":10,"luke":500}]')).toBeNull();
+    expect(parseStoredEntries('[{"week":10,"luke":"15"}]')).toBeNull();
+  });
+
+  it('returns [] for a stored empty array', () => {
+    expect(parseStoredEntries('[]')).toEqual([]);
+  });
+
+  it('keeps only valid rows from a mixed array', () => {
+    const raw = JSON.stringify([
+      null,
+      { week: 10, luke: 17.3, leia: 11.8 },
+      { week: -2, luke: 10 },
+      { week: 12, luke: 21.4, leia: null },
+      { week: 13, luke: 0 },
+      { week: 14, leia: 15.2 },
+      { week: 600, luke: 20 },
+    ]);
+    expect(parseStoredEntries(raw)).toEqual([
+      { week: 10, luke: 17.3, leia: 11.8 },
+      { week: 12, luke: 21.4, leia: null },
+      { week: 14, leia: 15.2 },
+    ]);
+  });
+});
+
+describe('parseColorPref', () => {
+  it('returns valid preferences and defaults unknown or missing values to auto', () => {
+    expect(parseColorPref('auto')).toBe('auto');
+    expect(parseColorPref('light')).toBe('light');
+    expect(parseColorPref('dark')).toBe('dark');
+    expect(parseColorPref('sepia')).toBe('auto');
+    expect(parseColorPref('')).toBe('auto');
+    expect(parseColorPref(null)).toBe('auto');
+    expect(parseColorPref(undefined)).toBe('auto');
   });
 });

@@ -7,10 +7,11 @@ import {
 } from "./sync.js";
 import {
   X_ABS_MIN, X_ABS_MAX, VW, VH, PL, PT, CW, CH,
-  SEED_ACTUAL, X_TICKS_ALL, dateToWeek, weekToDate, fmtDateLocal, fmtShort,
+  SEED_ACTUAL, X_TICKS_ALL, weekToDate, fmtDateLocal, fmtShort,
   fmtAge, fmtAgeShort, makeXS, makeYS, toD, bandPath, buildBand,
   lastWith, HALF_GROWN_W, fitDogs, computeYDomain,
-  trendLinePath, layoutRightLabels, snapTooltip, parseWeight, weekAccepted,
+  trendLinePath, layoutRightLabels, snapTooltip, parseWeight,
+  parseDateToWeek, parseEntryForm, rollDate, parseStoredEntries, parseColorPref,
 } from "./growth.js";
 
 // ── SVG accent colors (chart lines/dots – non-text, no contrast req) ─────────
@@ -55,6 +56,7 @@ const THEMES = {
     btnActive: "#2a3a4a",
     btnBorder: "#3a4a5a",
     deleteBtn: "#5a6a7a",
+    errorBorder: "#e05a5a",
   },
   light: {
     bg: "#f5f2ec",
@@ -76,6 +78,7 @@ const THEMES = {
     btnActive: "#ddd9d2",
     btnBorder: "#bfb9b0",
     deleteBtn: "#7a8490",
+    errorBorder: "#c93b3b",
   },
 };
 
@@ -84,23 +87,26 @@ export default function GrowthChart() {
   // ── State ──
   const [actual, setActual] = useState(() => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length) return parsed;
-      }
+      const stored = parseStoredEntries(localStorage.getItem(STORAGE_KEY));
+      if (stored !== null) return stored;
     } catch {}
     return SEED_ACTUAL;
   });
   const [tip, setTip] = useState(null);
-  const [dateStr, setDateStr] = useState(() => fmtDateLocal(new Date()));
+  const [today, setToday] = useState(() => fmtDateLocal(new Date()));
+  const todayRef = useRef(today);
+  const [dateStr, setDateStr] = useState(() => today);
   const [lukeStr, setLukeStr] = useState("");
   const [leiaStr, setLeiaStr] = useState("");
   const [viewMin, setViewMin] = useState(X_ABS_MIN);
   const [viewMax, setViewMax] = useState(X_ABS_MAX);
-  const [colorPref, setColorPref] = useState(
-    () => localStorage.getItem(COLOR_PREF_KEY) || "auto",
-  );
+  const [colorPref, setColorPref] = useState(() => {
+    try {
+      return parseColorPref(localStorage.getItem(COLOR_PREF_KEY));
+    } catch {
+      return "auto";
+    }
+  });
   const [sysDark, setSysDark] = useState(
     () => window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
@@ -225,7 +231,29 @@ export default function GrowthChart() {
   }, [syncState]);
 
   useEffect(() => {
-    localStorage.setItem(COLOR_PREF_KEY, colorPref);
+    const syncToday = () => {
+      const nextToday = fmtDateLocal(new Date());
+      const prevToday = todayRef.current;
+      if (nextToday === prevToday) return;
+      todayRef.current = nextToday;
+      setToday(nextToday);
+      setDateStr((cur) => rollDate(cur, prevToday, nextToday));
+    };
+    const onVis = () => {
+      if (document.visibilityState === "visible") syncToday();
+    };
+    window.addEventListener("focus", syncToday);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("focus", syncToday);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COLOR_PREF_KEY, colorPref);
+    } catch {}
   }, [colorPref]);
 
   useEffect(() => {
@@ -276,26 +304,17 @@ export default function GrowthChart() {
   const rightLabels = layoutRightLabels(dogFits, yS, { luke: LUKE, leia: LEIA });
 
   // ── Form validation ──
-  const lukeNum = parseWeight(lukeStr);
-  const leiaNum = parseWeight(leiaStr);
-  const lukeOk = lukeNum != null;
-  const leiaOk = leiaNum != null;
-  const dateOk =
-    /^\d{4}-\d{2}-\d{2}$/.test(dateStr) &&
-    !Number.isNaN(new Date(dateStr).getTime());
-  const previewWeek = dateOk
-    ? dateToWeek(new Date(dateStr + "T12:00:00"))
-    : null;
-  const canAdd = dateOk && weekAccepted(previewWeek) && (lukeOk || leiaOk);
+  const lukeOk = parseWeight(lukeStr) != null;
+  const leiaOk = parseWeight(leiaStr) != null;
+  const lukeInvalid = lukeStr.trim() !== "" && !lukeOk;
+  const leiaInvalid = leiaStr.trim() !== "" && !leiaOk;
+  const parsedEntry = parseEntryForm({ dateStr, lukeStr, leiaStr, today });
+  const previewWeek = parsedEntry?.week ?? parseDateToWeek(dateStr, today);
+  const canAdd = parsedEntry !== null;
 
   const handleAdd = () => {
-    if (!canAdd) return;
-    const [y, m, d] = dateStr.split("-").map(Number);
-    const week = dateToWeek(new Date(y, m - 1, d, 12, 0, 0));
-    const entry = { week };
-    if (lukeOk) entry.luke = lukeNum;
-    if (leiaOk) entry.leia = leiaNum;
-    setActual((prev) => [...prev, entry].sort((a, b) => a.week - b.week));
+    if (!parsedEntry) return;
+    setActual((prev) => [...prev, parsedEntry].sort((a, b) => a.week - b.week));
     setLukeStr("");
     setLeiaStr("");
   };
@@ -1054,6 +1073,7 @@ export default function GrowthChart() {
         >
           <input
             type="date"
+            max={today}
             value={dateStr}
             onChange={(e) => setDateStr(e.target.value)}
             aria-label="Measurement date"
@@ -1071,11 +1091,16 @@ export default function GrowthChart() {
             value={lukeStr}
             onChange={(e) => setLukeStr(e.target.value)}
             aria-label="Luke weight in pounds"
+            aria-invalid={lukeInvalid || undefined}
             style={inp({
               flex: "1 1 88px",
               minWidth: 0,
               color: lukeOk ? t.lukeTxt : t.text,
-              borderColor: lukeOk ? LUKE + "66" : t.border,
+              borderColor: lukeInvalid
+                ? t.errorBorder
+                : lukeOk
+                  ? LUKE + "66"
+                  : t.border,
             })}
           />
           <input
@@ -1086,11 +1111,16 @@ export default function GrowthChart() {
             value={leiaStr}
             onChange={(e) => setLeiaStr(e.target.value)}
             aria-label="Leia weight in pounds"
+            aria-invalid={leiaInvalid || undefined}
             style={inp({
               flex: "1 1 88px",
               minWidth: 0,
               color: leiaOk ? t.leiaTxt : t.text,
-              borderColor: leiaOk ? LEIA + "66" : t.border,
+              borderColor: leiaInvalid
+                ? t.errorBorder
+                : leiaOk
+                  ? LEIA + "66"
+                  : t.border,
             })}
           />
         </div>
