@@ -6,11 +6,12 @@ import {
   refreshFromRemote,
 } from "./sync.js";
 import {
-  X_ABS_MIN, X_ABS_MAX, VW, VH, PL, PT, CW, CH,
-  SEED_ACTUAL, X_TICKS_ALL, dateToWeek, weekToDate, fmtDateLocal, fmtShort,
+  X_ABS_MIN, VW, VH, PL, PT, CW, CH,
+  SEED_ACTUAL, dateToWeek, weekToDate, fmtDateLocal, fmtShort,
   fmtAge, fmtAgeShort, makeXS, makeYS, toD, bandPath, buildBand,
   lastWith, HALF_GROWN_W, fitDogs, computeYDomain,
   trendLinePath, layoutRightLabels, snapTooltip, parseWeight, weekAccepted,
+  chartEndWeek, xTicksFor, viewRange,
 } from "./growth.js";
 
 // ── SVG accent colors (chart lines/dots – non-text, no contrast req) ─────────
@@ -96,8 +97,8 @@ export default function GrowthChart() {
   const [dateStr, setDateStr] = useState(() => fmtDateLocal(new Date()));
   const [lukeStr, setLukeStr] = useState("");
   const [leiaStr, setLeiaStr] = useState("");
-  const [viewMin, setViewMin] = useState(X_ABS_MIN);
-  const [viewMax, setViewMax] = useState(X_ABS_MAX);
+  const [startPick, setStartPick] = useState(X_ABS_MIN);
+  const [endPick, setEndPick] = useState(null); // null: End follows the chart end
   const [colorPref, setColorPref] = useState(
     () => localStorage.getItem(COLOR_PREF_KEY) || "auto",
   );
@@ -240,8 +241,10 @@ export default function GrowthChart() {
   const t = THEMES[isDark ? "dark" : "light"];
 
   // ── Derived chart values ──
+  const chartEnd = chartEndWeek(actual);
+  const { viewMin, viewMax } = viewRange(startPick, endPick, chartEnd);
   const xS = makeXS(viewMin, viewMax);
-  const xTicks = X_TICKS_ALL.filter((x) => x >= viewMin && x <= viewMax);
+  const xTicks = xTicksFor(chartEnd).filter((x) => x >= viewMin && x <= viewMax);
 
   const lastLuke = lastWith(actual, "luke");
   const lastLeia = lastWith(actual, "leia");
@@ -256,7 +259,7 @@ export default function GrowthChart() {
   for (const dog of ["luke", "leia"]) {
     const fit = dogFits[dog];
     if (!fit) continue;
-    dogBands[dog] = buildBand(fit);
+    dogBands[dog] = buildBand(fit, chartEnd);
     dogRange[dog] = { hi: fit.hi, lo: fit.lo };
   }
 
@@ -875,14 +878,14 @@ export default function GrowthChart() {
                 value: viewMin,
                 min: X_ABS_MIN,
                 max: viewMax - 1,
-                onChange: (v) => setViewMin(v),
+                onChange: (v) => setStartPick(v),
               },
               {
                 label: "End",
                 value: viewMax,
                 min: viewMin + 1,
-                max: X_ABS_MAX,
-                onChange: (v) => setViewMax(v),
+                max: chartEnd,
+                onChange: (v) => setEndPick(v < chartEnd ? v : null),
               },
             ].map(({ label, value, min, max, onChange }) => (
               <div

@@ -199,9 +199,9 @@ export const fitDog = (pts) => {
 // hand-drawn so it always follows the dog's own fitted curve.
 export const BAND_MIN_W = 8; // the maturity reference isn't calibrated below this
 export const BAND_STEP = 2;
-export const buildBand = (fit) => {
+export const buildBand = (fit, endWeek = X_ABS_MAX) => {
   const wNow = fit.fn(fit.tLast);
-  const wEnd = fit.fn(X_ABS_MAX);
+  const wEnd = fit.fn(endWeek);
   // Fan out in proportion to how much of the remaining growth has happened, so
   // the edges land exactly on the projected adult range at the chart's right.
   const ramp = (w) =>
@@ -213,9 +213,9 @@ export const buildBand = (fit) => {
   const hiGap = Math.max(0, fit.hi - wEnd);
   const loGap = Math.max(0, wEnd - fit.lo);
   const weeks = [];
-  for (let w = BAND_MIN_W; w < X_ABS_MAX; w += BAND_STEP) weeks.push(w);
-  if (fit.tLast > BAND_MIN_W && fit.tLast < X_ABS_MAX) weeks.push(fit.tLast);
-  weeks.push(X_ABS_MAX);
+  for (let w = BAND_MIN_W; w < endWeek; w += BAND_STEP) weeks.push(w);
+  if (fit.tLast > BAND_MIN_W && fit.tLast < endWeek) weeks.push(fit.tLast);
+  weeks.push(endWeek);
   weeks.sort((a, b) => a - b);
   const high = [],
     low = [];
@@ -248,6 +248,33 @@ export const HALF_GROWN_W = MATURITY_T0 - Math.log(Math.log(2)) / MATURITY_K;
 
 // ── Tick arrays ───────────────────────────────────────────────────────────────
 export const X_TICKS_ALL = [0, 6, 10, 14, 18, 22, 26, 30, 36, 42, 48, 52];
+
+// The chart covers the first year, then grows by quarter-years as needed so
+// that every saved weight has a place on it.
+export const X_END_STEP = 13;
+export const chartEndWeek = (actual) => {
+  const latest = Math.max(0, ...actual.map((d) => d.week));
+  return latest <= X_ABS_MAX ? X_ABS_MAX : Math.ceil(latest / X_END_STEP) * X_END_STEP;
+};
+
+// X_TICKS_ALL, plus up to MAX_EXTRA_X_TICKS evenly spaced ones ending at endWeek.
+export const MAX_EXTRA_X_TICKS = 8;
+export const xTicksFor = (endWeek) => {
+  const extra = endWeek - X_ABS_MAX;
+  if (extra <= 0) return X_TICKS_ALL;
+  const n = Math.min(MAX_EXTRA_X_TICKS, Math.max(1, Math.round(extra / 6)));
+  const later = Array.from({ length: n - 1 }, (_, i) =>
+    Math.round(X_ABS_MAX + (extra * (i + 1)) / n),
+  );
+  return [...X_TICKS_ALL, ...later, endWeek];
+};
+
+// Slider positions for a chart ending at chartEnd. A null endPick follows the
+// chart end. Both are clamped so Start stays below End if the chart shrinks.
+export const viewRange = (start, endPick, chartEnd) => {
+  const viewMax = Math.min(endPick ?? chartEnd, chartEnd);
+  return { viewMin: Math.min(start, viewMax - 1), viewMax };
+};
 
 export const lastWith = (rows, dog) => {
   for (let i = rows.length - 1; i >= 0; i--)
@@ -349,6 +376,13 @@ export const layoutRightLabels = (dogFits, yS, colors) => {
   return labels;
 };
 
+// Each dog's measured value at a week, which may be split across several rows;
+// the last row with a value wins, as in lastWith.
+const valuesAt = (rows, week) => {
+  const same = rows.filter((d) => d.week === week);
+  return { luke: lastWith(same, "luke")?.luke, leia: lastWith(same, "leia")?.leia };
+};
+
 // Snap the hover position to the nearest visible data row within snapPx; falls
 // back to the trend fit. Returns null when neither dog has a value.
 export const snapTooltip = (
@@ -365,15 +399,16 @@ export const snapTooltip = (
     }
   }
   const displayWeek = snapEntry?.week ?? hoverWeek;
-  const lukeVal = snapEntry?.luke ?? dogFits.luke?.fn(displayWeek) ?? null;
-  const leiaVal = snapEntry?.leia ?? dogFits.leia?.fn(displayWeek) ?? null;
+  const measured = valuesAt(actual, snapEntry?.week);
+  const lukeVal = measured.luke ?? dogFits.luke?.fn(displayWeek) ?? null;
+  const leiaVal = measured.leia ?? dogFits.leia?.fn(displayWeek) ?? null;
   if (lukeVal == null && leiaVal == null) return null;
   return {
     week: displayWeek,
     luke: lukeVal,
-    lukeIsActual: snapEntry != null && snapEntry.luke != null,
+    lukeIsActual: measured.luke != null,
     leia: leiaVal,
-    leiaIsActual: snapEntry != null && snapEntry.leia != null,
+    leiaIsActual: measured.leia != null,
   };
 };
 
