@@ -6,6 +6,7 @@ import {
   lastWith, fitDogs, computeYDomain,
   trendLinePath, layoutRightLabels, snapTooltip, MIN_LABEL_GAP,
   parseWeight, weekAccepted, BIRTH,
+  chartEndWeek, xTicksFor, viewRange, X_TICKS_ALL,
   MATURITY_K, MATURITY_T0, HALF_GROWN_W, X_ABS_MAX, PL, CW, PT, CH, SEED_ACTUAL,
 } from '../src/growth.js';
 
@@ -409,5 +410,64 @@ describe('bug scan: entry parsing', () => {
   it('fmtAge clamps negative weeks to 0 instead of wrapping around', () => {
     expect(fmtAge(-0.5)).toBe('0 days');
     expect(fmtAgeShort(-0.5)).toBe('0d');
+  });
+});
+
+// ── Bug scan #130: past the first birthday, and same-week rows ──────────────
+describe('bug scan: chart end past week 52', () => {
+  it('chartEndWeek stays 52 up to week 52, then grows by 13 weeks', () => {
+    expect(chartEndWeek([])).toBe(52);
+    for (const [week, end] of [[51.9, 52], [52, 52], [52.01, 65], [65, 65], [65.01, 78]]) {
+      expect(chartEndWeek([{ week, luke: 40 }])).toBe(end);
+    }
+    expect(chartEndWeek([{ week: 66, luke: 40 }, { week: 10, leia: 12 }])).toBe(78);
+  });
+  it('xTicksFor keeps the original ticks and adds at most 20 in total', () => {
+    expect(xTicksFor(52)).toEqual(X_TICKS_ALL);
+    for (let end = 53; end <= 520; end++) {
+      const ticks = xTicksFor(end);
+      expect(ticks.slice(0, X_TICKS_ALL.length)).toEqual(X_TICKS_ALL);
+      expect(ticks.at(-1)).toBe(end);
+      expect(ticks.length).toBeLessThanOrEqual(20);
+      ticks.slice(1).forEach((t, i) => expect(t).toBeGreaterThan(ticks[i]));
+    }
+  });
+  it('buildBand reaches a later end week with finite, non-inverted values', () => {
+    const fit = fitDog(pts([[20, 30], [30, 42], [40, 48], [54, 51]]));
+    const { high, low } = buildBand(fit, 65);
+    expect(high.at(-1).w).toBe(65);
+    expect(low.at(-1).w).toBe(65);
+    expect(high.map((p) => p.w)).toContain(54);
+    high.forEach((p, i) => {
+      expect(Number.isFinite(p.v) && Number.isFinite(low[i].v)).toBe(true);
+      expect(low[i].v).toBeLessThanOrEqual(p.v);
+    });
+  });
+  it('viewRange follows the chart end until the user picks a value', () => {
+    expect(viewRange(0, null, 52)).toEqual({ viewMin: 0, viewMax: 52 });
+    expect(viewRange(0, null, 65)).toEqual({ viewMin: 0, viewMax: 65 });
+    expect(viewRange(10, 30, 65)).toEqual({ viewMin: 10, viewMax: 30 });
+  });
+  it('viewRange keeps Start below End when the chart shrinks', () => {
+    expect(viewRange(60, null, 52)).toEqual({ viewMin: 51, viewMax: 52 });
+    expect(viewRange(55, 60, 52)).toEqual({ viewMin: 51, viewMax: 52 });
+  });
+});
+
+describe('bug scan: tooltip with same-week rows', () => {
+  const fits = { luke: { fn: () => 99 }, leia: { fn: () => 99 } };
+  const xS = makeXS(0, 52);
+  const rows = [{ week: 20, luke: 30 }, { week: 20, leia: 20 }];
+  it('marks both measured weights as actual in either row order', () => {
+    for (const r of [rows, [...rows].reverse()]) {
+      expect(snapTooltip(r, fits, 20, xS(20), 0, 52, xS)).toEqual(
+        { week: 20, luke: 30, lukeIsActual: true, leia: 20, leiaIsActual: true },
+      );
+    }
+  });
+  it('uses the last row when a dog has several values that week', () => {
+    const tip = snapTooltip([...rows, { week: 20, luke: 31 }], fits, 20, xS(20), 0, 52, xS);
+    expect(tip.luke).toBe(31);
+    expect(tip.leia).toBe(20);
   });
 });
