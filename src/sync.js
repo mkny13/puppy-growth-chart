@@ -263,6 +263,7 @@ export const refreshFromRemote = async (
     const remote = await fetchData();
     if (isCancelled?.() || state.pendingWriteRef.current) return;
     if (!hasLoaded) {
+      if (state.hasLoadedRef?.current) return;
       await applyLoadedRemote(remote, { putData, applyRemote, isCancelled }, state);
       return;
     }

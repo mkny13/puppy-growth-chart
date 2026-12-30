@@ -751,4 +751,50 @@ describe("sync race and offline regressions (defects 1-5)", () => {
 
     expect(putData).toHaveBeenCalledWith([{ week: 8, luke: 5 }, added]);
   });
+
+  it("discards a concurrent pre-load refresh GET when initialLoad already loaded and pushed", async () => {
+    const state = mkFullState();
+    let resolveInitialGet;
+    let resolveRefreshGet;
+    const fetchData = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise((r) => { resolveInitialGet = r; }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveRefreshGet = r; }));
+    const putData = vi.fn().mockResolvedValue({ updated: "t1" });
+    let entries = [{ week: 8, luke: 5 }];
+    const applyRemote = vi.fn((next) => {
+      state.skipNextSaveRef.current = true;
+      entries = next;
+    });
+
+    // Both initialLoad and a focus refresh GET start while hasLoadedRef is false.
+    const loadPromise = initialLoad({ fetchData, putData, applyRemote }, state);
+    const refreshPromise = refreshFromRemote(
+      { fetchData, putData, getEntries: () => entries, applyRemote },
+      state,
+    );
+
+    // User adds week 9 while both GETs are in flight.
+    const added = { week: 9, luke: 6 };
+    recordPendingOp({ op: "add", entry: added }, state, state.storage);
+    entries = [...entries, added];
+
+    // initialLoad resolves, merges week 9, PUTs successfully (t1), and clears pending ops.
+    resolveInitialGet({ updated: "t0", entries: [{ week: 8, luke: 5 }] });
+    await loadPromise;
+
+    expect(state.hasLoadedRef.current).toBe(true);
+    expect(entries).toEqual([{ week: 8, luke: 5 }, added]);
+    expect(state.lastSyncedRef.current).toBe("t1");
+    expect(state.pendingOpsRef.current).toEqual([]);
+
+    // The second GET (started before the PUT) resolves with stale week 8 only.
+    resolveRefreshGet({ updated: "t0", entries: [{ week: 8, luke: 5 }] });
+    await refreshPromise;
+
+    expect(entries).toEqual([{ week: 8, luke: 5 }, added]);
+    expect(state.lastSyncedRef.current).toBe("t1");
+    expect(putData).toHaveBeenCalledTimes(1);
+    expect(applyRemote).toHaveBeenCalledTimes(1);
+  });
 });
