@@ -4,6 +4,13 @@ import {
   makeCoalescedRefresh,
   pushEntries,
   refreshFromRemote,
+  PENDING_STORAGE_KEY,
+  loadPendingOps,
+  savePendingOps,
+  applyPendingOps,
+  recordPendingOp,
+  initialLoad,
+  handleSaveEffect,
 } from "../src/sync.js";
 
 const URL_BASE = "https://example.test";
@@ -431,5 +438,317 @@ describe("makeCoalescedRefresh", () => {
     now += 2000;
     await expect(refresh()).resolves.toBeUndefined();
     expect(fn).toHaveBeenCalledTimes(2);
+  });
+});
+
+const mkMemoryStorage = (initial = {}) => {
+  const store = new Map(Object.entries(initial));
+  return {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+  };
+};
+
+const mkFullState = (overrides = {}) => ({
+  lastSyncedRef: { current: null },
+  hasLoadedRef: { current: false },
+  skipNextSaveRef: { current: false },
+  dirtyRef: { current: false },
+  pendingWriteRef: { current: false },
+  saveSeqRef: { current: 0 },
+  inFlightRef: { current: null },
+  pendingOpsRef: { current: [] },
+  storage: mkMemoryStorage(),
+  setSyncStatus: vi.fn(),
+  ...overrides,
+});
+
+describe("applyPendingOps", () => {
+  it("returns sorted copy for an empty op list", () => {
+    const entries = [{ week: 12, luke: 10 }, { week: 8, luke: 5 }];
+    const result = applyPendingOps(entries, []);
+    expect(result).toEqual([{ week: 8, luke: 5 }, { week: 12, luke: 10 }]);
+    expect(result).not.toBe(entries);
+  });
+
+  it("adds a new row and sorts by week", () => {
+    const entries = [{ week: 8, luke: 5 }, { week: 12, luke: 10 }];
+    const result = applyPendingOps(entries, [
+      { op: "add", entry: { week: 10, luke: 7.5, leia: 6.5 } },
+    ]);
+    expect(result).toEqual([
+      { week: 8, luke: 5 },
+      { week: 10, luke: 7.5, leia: 6.5 },
+      { week: 12, luke: 10 },
+    ]);
+  });
+
+  it("deletes a matching row", () => {
+    const entries = [
+      { week: 8, luke: 5 },
+      { week: 10, luke: 7.5, leia: 6.5 },
+    ];
+    const result = applyPendingOps(entries, [
+      { op: "delete", entry: { week: 10, luke: 7.5, leia: 6.5 } },
+    ]);
+    expect(result).toEqual([{ week: 8, luke: 5 }]);
+  });
+
+  it("skips add if an identical row is already present", () => {
+    const entries = [{ week: 10, luke: 7.5, leia: 6.5 }];
+    const result = applyPendingOps(entries, [
+      { op: "add", entry: { week: 10, luke: 7.5, leia: 6.5 } },
+    ]);
+    expect(result).toEqual([{ week: 10, luke: 7.5, leia: 6.5 }]);
+  });
+
+  it("does nothing when deleting a row with no match", () => {
+    const entries = [{ week: 8, luke: 5 }];
+    const result = applyPendingOps(entries, [
+      { op: "delete", entry: { week: 10, luke: 7.5 } },
+    ]);
+    expect(result).toEqual([{ week: 8, luke: 5 }]);
+  });
+
+  it("handles add then delete of the same row", () => {
+    const entries = [{ week: 8, luke: 5 }];
+    const row = { week: 10, luke: 7.5 };
+    const result = applyPendingOps(entries, [
+      { op: "add", entry: row },
+      { op: "delete", entry: row },
+    ]);
+    expect(result).toEqual([{ week: 8, luke: 5 }]);
+  });
+});
+
+describe("pending ops storage", () => {
+  it("saves and loads pending ops under puppy-weights:pending:v1", () => {
+    expect(PENDING_STORAGE_KEY).toBe("puppy-weights:pending:v1");
+    const storage = mkMemoryStorage();
+    const ops = [{ op: "add", entry: { week: 10, luke: 8 } }];
+    savePendingOps(ops, storage);
+    expect(loadPendingOps(storage)).toEqual(ops);
+  });
+
+  it("returns empty list on malformed or non-array content or storage errors", () => {
+    expect(loadPendingOps(mkMemoryStorage({ [PENDING_STORAGE_KEY]: "{bad json" }))).toEqual([]);
+    expect(loadPendingOps(mkMemoryStorage({ [PENDING_STORAGE_KEY]: '{"a":1}' }))).toEqual([]);
+    const broken = {
+      getItem: () => { throw new Error("quota"); },
+      setItem: () => { throw new Error("quota"); },
+    };
+    expect(loadPendingOps(broken)).toEqual([]);
+    expect(() => savePendingOps([], broken)).not.toThrow();
+  });
+});
+
+describe("sync race and offline regressions (defects 1-5)", () => {
+  it("defect 1: edit before first load resolves is preserved and included in next PUT", async () => {
+    const state = mkFullState();
+    let resolveFetch;
+    const fetchData = vi.fn().mockImplementation(
+      () => new Promise((r) => { resolveFetch = r; }),
+    );
+    const putData = vi.fn().mockResolvedValue({ updated: "t2" });
+    let entries = [{ week: 8, luke: 5 }];
+    const applyRemote = vi.fn((next) => {
+      state.skipNextSaveRef.current = true;
+      entries = next;
+    });
+
+    const loadPromise = initialLoad({ fetchData, putData, applyRemote }, state);
+
+    // User adds a weight before initial GET finishes.
+    const newEntry = { week: 9, luke: 6 };
+    recordPendingOp({ op: "add", entry: newEntry }, state, state.storage);
+    entries = [...entries, newEntry];
+    handleSaveEffect({ putData, getEntries: () => entries, scheduleSave: (fn) => fn() }, state);
+    expect(putData).not.toHaveBeenCalled();
+
+    // Initial GET resolves with remote data (which does not have week 9 yet).
+    resolveFetch({ updated: "t1", entries: [{ week: 8, luke: 5 }, { week: 10, luke: 7 }] });
+    await loadPromise;
+
+    expect(entries).toEqual([
+      { week: 8, luke: 5 },
+      { week: 9, luke: 6 },
+      { week: 10, luke: 7 },
+    ]);
+    expect(putData).toHaveBeenCalledTimes(1);
+    expect(putData).toHaveBeenCalledWith(entries);
+    expect(state.pendingOpsRef.current).toEqual([]);
+  });
+
+  it("defect 2: no PUT before a GET succeeds; after failed first load, refresh PUTs remote + pending", async () => {
+    const state = mkFullState();
+    const fetchData = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValueOnce({
+        updated: "t1",
+        entries: [{ week: 8, luke: 5 }, { week: 10, luke: 7 }],
+      });
+    const putData = vi.fn().mockResolvedValue({ updated: "t2" });
+    let entries = [{ week: 8, luke: 5 }];
+    const applyRemote = vi.fn((next) => {
+      state.skipNextSaveRef.current = true;
+      entries = next;
+    });
+
+    // First load fails.
+    await initialLoad({ fetchData, putData, applyRemote }, state);
+    expect(state.hasLoadedRef.current).toBe(false);
+    expect(state.setSyncStatus).toHaveBeenLastCalledWith("offline");
+
+    // User adds a weight while still never having loaded.
+    const newEntry = { week: 11, leia: 8 };
+    recordPendingOp({ op: "add", entry: newEntry }, state, state.storage);
+    entries = [...entries, newEntry];
+    handleSaveEffect({ putData, getEntries: () => entries, scheduleSave: (fn) => fn() }, state);
+    expect(putData).not.toHaveBeenCalled();
+
+    // Focus refresh runs: must GET (not PUT stale local list), merge, and then PUT.
+    await refreshFromRemote(
+      { fetchData, putData, getEntries: () => entries, applyRemote },
+      state,
+    );
+
+    expect(fetchData).toHaveBeenCalledTimes(2);
+    expect(state.hasLoadedRef.current).toBe(true);
+    expect(entries).toEqual([
+      { week: 8, luke: 5 },
+      { week: 10, luke: 7 },
+      { week: 11, leia: 8 },
+    ]);
+    expect(putData).toHaveBeenCalledTimes(1);
+    expect(putData).toHaveBeenCalledWith(entries);
+    expect(state.pendingOpsRef.current).toEqual([]);
+  });
+
+  it("defect 2b: response with updated: null and entries: [] counts as loaded", async () => {
+    const state = mkFullState();
+    const fetchData = vi.fn().mockResolvedValue({ updated: null, entries: [] });
+    const putData = vi.fn().mockResolvedValue({ updated: "t1" });
+    let entries = [{ week: 8, luke: 5 }];
+    const applyRemote = vi.fn((next) => { entries = next; });
+
+    await initialLoad({ fetchData, putData, applyRemote }, state);
+    expect(state.hasLoadedRef.current).toBe(true);
+    expect(entries).toEqual([]);
+    expect(state.setSyncStatus).toHaveBeenLastCalledWith("synced");
+  });
+
+  it("defect 3: pending edits survive reload and are cleared after successful PUT", async () => {
+    const sharedStorage = mkMemoryStorage();
+    const state1 = mkFullState({ hasLoadedRef: { current: true }, storage: sharedStorage });
+    const failingPut = vi.fn().mockRejectedValue(new Error("offline"));
+    const added = { week: 12, luke: 9 };
+
+    recordPendingOp({ op: "add", entry: added }, state1, sharedStorage);
+    let entries1 = [{ week: 8, luke: 5 }, added];
+    handleSaveEffect(
+      { putData: failingPut, getEntries: () => entries1, scheduleSave: (fn) => fn() },
+      state1,
+    );
+    await state1.inFlightRef.current;
+    expect(state1.setSyncStatus).toHaveBeenLastCalledWith("offline");
+    expect(loadPendingOps(sharedStorage)).toEqual([{ op: "add", entry: added }]);
+
+    // Simulate reload: new state reads pending ops from sharedStorage.
+    const state2 = mkFullState({
+      storage: sharedStorage,
+      pendingOpsRef: { current: loadPendingOps(sharedStorage) },
+    });
+    const fetchData = vi.fn().mockResolvedValue({ updated: "t1", entries: [{ week: 8, luke: 5 }] });
+    const okPut = vi.fn().mockResolvedValue({ updated: "t2" });
+    let entries2 = [];
+    const applyRemote = vi.fn((next) => { entries2 = next; });
+
+    await initialLoad({ fetchData, putData: okPut, applyRemote }, state2);
+    expect(entries2).toEqual([{ week: 8, luke: 5 }, added]);
+    expect(okPut).toHaveBeenCalledWith([{ week: 8, luke: 5 }, added]);
+    expect(state2.pendingOpsRef.current).toEqual([]);
+    expect(loadPendingOps(sharedStorage)).toEqual([]);
+  });
+
+  it("defect 4: slow GET started before an edit is discarded when that edit's PUT finishes first", async () => {
+    const state = mkFullState({
+      hasLoadedRef: { current: true },
+      lastSyncedRef: { current: "t0a" },
+    });
+    let resolveGet;
+    const fetchData = vi.fn().mockImplementation(
+      () => new Promise((r) => { resolveGet = r; }),
+    );
+    const putData = vi.fn().mockResolvedValue({ updated: "t1" });
+    let entries = [{ week: 8, luke: 5 }];
+    const applyRemote = vi.fn((next) => { entries = next; });
+
+    // Slow GET starts.
+    const getPromise = refreshFromRemote(
+      { fetchData, putData, getEntries: () => entries, applyRemote },
+      state,
+    );
+
+    // Edit starts and its PUT finishes while GET is still in flight.
+    const newEntry = { week: 9, luke: 6 };
+    recordPendingOp({ op: "add", entry: newEntry }, state, state.storage);
+    entries = [...entries, newEntry];
+    handleSaveEffect({ putData, getEntries: () => entries, scheduleSave: (fn) => fn() }, state);
+    await state.inFlightRef.current;
+
+    expect(state.pendingWriteRef.current).toBe(false);
+    expect(state.dirtyRef.current).toBe(false);
+    expect(state.lastSyncedRef.current).toBe("t1");
+
+    // Now slow GET resolves with stale data.
+    resolveGet({ updated: "t0b", entries: [{ week: 8, luke: 5 }] });
+    await getPromise;
+
+    expect(applyRemote).not.toHaveBeenCalled();
+    expect(state.lastSyncedRef.current).toBe("t1");
+    expect(entries).toEqual([{ week: 8, luke: 5 }, newEntry]);
+  });
+
+  it("defect 5: remote apply before first load settles does not skip the next local edit", async () => {
+    const state = mkFullState();
+    let rejectInitialGet;
+    const initialFetch = vi.fn().mockImplementation(
+      () => new Promise((_, rej) => { rejectInitialGet = rej; }),
+    );
+    const refreshFetch = vi.fn().mockResolvedValue({
+      updated: "t1",
+      entries: [{ week: 8, luke: 5 }],
+    });
+    const putData = vi.fn().mockResolvedValue({ updated: "t2" });
+    let entries = [];
+    const applyRemote = vi.fn((next) => {
+      state.skipNextSaveRef.current = true;
+      entries = next;
+    });
+
+    const loadPromise = initialLoad({ fetchData: initialFetch, putData, applyRemote }, state);
+
+    // Focus refresh applies remote data before initial load settles.
+    await refreshFromRemote(
+      { fetchData: refreshFetch, putData, getEntries: () => entries, applyRemote },
+      state,
+    );
+    // Save effect runs for the remote apply (simulated with hasLoadedRef temporarily false or true):
+    handleSaveEffect({ putData, getEntries: () => entries, scheduleSave: (fn) => fn() }, state);
+    expect(state.skipNextSaveRef.current).toBe(false);
+
+    // Initial load then fails.
+    rejectInitialGet(new Error("timeout"));
+    await loadPromise;
+
+    // Next real local edit must NOT be skipped.
+    const added = { week: 9, luke: 6 };
+    recordPendingOp({ op: "add", entry: added }, state, state.storage);
+    entries = [...entries, added];
+    handleSaveEffect({ putData, getEntries: () => entries, scheduleSave: (fn) => fn() }, state);
+    await state.inFlightRef.current;
+
+    expect(putData).toHaveBeenCalledWith([{ week: 8, luke: 5 }, added]);
   });
 });
