@@ -1097,8 +1097,7 @@ export default function GrowthChart() {
             })}
           />
           <input
-            type="number"
-            step="0.1"
+            type="text"
             inputMode="decimal"
             placeholder="Luke lb"
             value={lukeStr}
@@ -1117,8 +1116,7 @@ export default function GrowthChart() {
             })}
           />
           <input
-            type="number"
-            step="0.1"
+            type="text"
             inputMode="decimal"
             placeholder="Leia lb"
             value={leiaStr}

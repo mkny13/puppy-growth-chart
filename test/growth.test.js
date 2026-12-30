@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
 import {
   dateToWeek, weekToDate, fmtDateLocal, fmtAge, fmtAgeShort,
   maturity, maturityFast, maturitySlow, refAdultWeight, fitShape, fitDog,
@@ -482,6 +485,8 @@ describe('parseEntryForm', () => {
     expect(parseEntryForm({ dateStr: today, lukeStr: '500', leiaStr: '30', today })).toBeNull();
     expect(parseEntryForm({ dateStr: today, lukeStr: '30', leiaStr: 'abc', today })).toBeNull();
     expect(parseEntryForm({ dateStr: today, lukeStr: '0', leiaStr: '30', today })).toBeNull();
+    expect(parseEntryForm({ dateStr: today, lukeStr: '30..5', leiaStr: '30', today })).toBeNull();
+    expect(parseEntryForm({ dateStr: today, lukeStr: '30', leiaStr: '30..5', today })).toBeNull();
   });
 
   it('omits an empty weight field and requires at least one weight', () => {
@@ -572,5 +577,22 @@ describe('parseColorPref', () => {
     expect(parseColorPref('')).toBe('auto');
     expect(parseColorPref(null)).toBe('auto');
     expect(parseColorPref(undefined)).toBe('auto');
+  });
+});
+
+describe('weight input markup in GrowthChart.jsx', () => {
+  const srcPath = resolve(dirname(fileURLToPath(import.meta.url)), '../src/GrowthChart.jsx');
+  const src = readFileSync(srcPath, 'utf8');
+
+  it('uses type="text" with inputMode="decimal" and no type="number" or step= for Luke and Leia weight inputs', () => {
+    for (const label of ['Luke weight in pounds', 'Leia weight in pounds']) {
+      const match = src.match(new RegExp(`<input\\b(?:(?!<input\\b)[\\s\\S])*?aria-label="${label}"[\\s\\S]*?\\/>`));
+      expect(match, `missing input with aria-label="${label}"`).not.toBeNull();
+      const inputBlock = match[0];
+      expect(inputBlock).toContain('type="text"');
+      expect(inputBlock).toContain('inputMode="decimal"');
+      expect(inputBlock).not.toContain('type="number"');
+      expect(inputBlock).not.toMatch(/\bstep=/);
+    }
   });
 });
