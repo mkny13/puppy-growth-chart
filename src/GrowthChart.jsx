@@ -2,8 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   makeRemote,
   makeCoalescedRefresh,
-  pushEntries,
   refreshFromRemote,
+  loadPendingOps,
+  recordPendingOp,
+  initialLoad,
+  handleSaveEffect,
 } from "./sync.js";
 import {
   X_ABS_MIN, VW, VH, PL, PT, CW, CH,
@@ -114,16 +117,27 @@ export default function GrowthChart() {
     SYNC_ENABLED ? "loading…" : null,
   );
   const lastSyncedRef = useRef(null); // ISO timestamp of last successful sync
-  const readyToSyncRef = useRef(!SYNC_ENABLED); // true after initial remote load resolves
+  const hasLoadedRef = useRef(!SYNC_ENABLED); // true after a remote GET has succeeded
   const skipNextSaveRef = useRef(false); // skips the next save effect after a remote-driven setActual
   const pendingWriteRef = useRef(false); // a PUT is in flight or scheduled
   const dirtyRef = useRef(false); // local state has unflushed edits
   const saveSeqRef = useRef(0); // monotonic counter of local edits
   const inFlightRef = useRef(null); // serializes PUTs
+  const pendingOpsRef = useRef(SYNC_ENABLED ? loadPendingOps() : []); // queued add/delete ops
   const saveTimerRef = useRef(null);
   const actualRef = useRef(actual); // always-current snapshot for async handlers
   const syncState = useMemo(
-    () => ({ lastSyncedRef, dirtyRef, pendingWriteRef, saveSeqRef, inFlightRef, setSyncStatus }),
+    () => ({
+      lastSyncedRef,
+      hasLoadedRef,
+      skipNextSaveRef,
+      dirtyRef,
+      pendingWriteRef,
+      saveSeqRef,
+      inFlightRef,
+      pendingOpsRef,
+      setSyncStatus,
+    }),
     [],
   );
 
@@ -147,47 +161,39 @@ export default function GrowthChart() {
     } catch {}
 
     if (!SYNC_ENABLED) return;
-    if (!readyToSyncRef.current) return; // initial remote load hasn't finished yet
-    if (skipNextSaveRef.current) {
-      // this change came from remote, don't echo it back
-      skipNextSaveRef.current = false;
-      return;
-    }
-
-    clearTimeout(saveTimerRef.current);
-    saveSeqRef.current += 1;
-    pendingWriteRef.current = true;
-    dirtyRef.current = true;
-    setSyncStatus("syncing…");
-    saveTimerRef.current = setTimeout(() => {
-      pushEntries(remotePut, actualRef.current, syncState);
-    }, 500);
+    handleSaveEffect(
+      {
+        putData: remotePut,
+        getEntries: () => actualRef.current,
+        scheduleSave: (fn) => {
+          clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = setTimeout(fn, 500);
+        },
+      },
+      syncState,
+    );
   }, [actual, syncState]);
 
-  // Initial remote load — remote wins on hydration, so devices converge on the shared truth.
+  // Initial remote load — remote wins on hydration, with pending ops replayed on top.
   useEffect(() => {
     if (!SYNC_ENABLED) return;
     let cancelled = false;
-    (async () => {
-      try {
-        const remote = await remoteFetch();
-        if (cancelled) return;
-        if (Array.isArray(remote.entries)) {
+    initialLoad(
+      {
+        fetchData: remoteFetch,
+        putData: remotePut,
+        applyRemote: (e) => {
           skipNextSaveRef.current = true;
-          setActual(remote.entries);
-          lastSyncedRef.current = remote.updated || null;
-        }
-        setSyncStatus("synced");
-      } catch {
-        if (!cancelled) setSyncStatus("offline");
-      } finally {
-        if (!cancelled) readyToSyncRef.current = true;
-      }
-    })();
+          setActual(e);
+        },
+        isCancelled: () => cancelled,
+      },
+      syncState,
+    );
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [syncState]);
 
   // Pull on focus/visibility so the other person's edits show up without a manual reload.
   // If we have an unflushed local change, push it first.
@@ -298,13 +304,17 @@ export default function GrowthChart() {
     const entry = { week };
     if (lukeOk) entry.luke = lukeNum;
     if (leiaOk) entry.leia = leiaNum;
+    if (SYNC_ENABLED) recordPendingOp({ op: "add", entry }, syncState);
     setActual((prev) => [...prev, entry].sort((a, b) => a.week - b.week));
     setLukeStr("");
     setLeiaStr("");
   };
 
-  const handleDelete = (idx) =>
+  const handleDelete = (idx) => {
+    const entry = actual[idx];
+    if (SYNC_ENABLED && entry) recordPendingOp({ op: "delete", entry }, syncState);
     setActual((prev) => prev.filter((_, i) => i !== idx));
+  };
 
   const handleChartPoint = (clientX, clientY) => {
     const svg = svgRef.current;
