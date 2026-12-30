@@ -431,3 +431,88 @@ export const parseWeight = (str) => {
 // True when a week is one the Worker will accept (dates before birth are not).
 export const weekAccepted = (week) =>
   Number.isFinite(week) && week >= 0 && week <= MAX_ENTRY_WEEK;
+
+/**
+ * Parse a local YYYY-MM-DD date string into a week number, or null if
+ * malformed, nonexistent, after `today`, or outside `weekAccepted`.
+ */
+export const parseDateToWeek = (dateStr, today) => {
+  if (typeof dateStr !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr))
+    return null;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(y, m - 1, d, 12, 0, 0);
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d)
+    return null;
+  const maxDate = today ?? fmtDateLocal(new Date());
+  if (dateStr > maxDate) return null;
+  const week = dateToWeek(dt);
+  return weekAccepted(week) ? week : null;
+};
+
+/**
+ * Parse the Add-weight form into an entry object, or null if invalid.
+ * A non-empty invalid weight blocks the whole entry; empty fields are omitted;
+ * at least one weight is required.
+ */
+export const parseEntryForm = ({ dateStr, lukeStr, leiaStr, today }) => {
+  const week = parseDateToWeek(dateStr, today);
+  if (week === null) return null;
+  const lukeTrim = String(lukeStr ?? "").trim();
+  const leiaTrim = String(leiaStr ?? "").trim();
+  const luke = lukeTrim === "" ? null : parseWeight(lukeTrim);
+  const leia = leiaTrim === "" ? null : parseWeight(leiaTrim);
+  if (lukeTrim !== "" && luke === null) return null;
+  if (leiaTrim !== "" && leia === null) return null;
+  if (luke === null && leia === null) return null;
+  const entry = { week };
+  if (luke !== null) entry.luke = luke;
+  if (leia !== null) entry.leia = leia;
+  return entry;
+};
+
+/**
+ * Advance an untouched default date to `today`, preserving user-picked dates.
+ */
+export const rollDate = (dateStr, prevToday, today) =>
+  dateStr === prevToday ? today : dateStr;
+
+const isValidStoredWeight = (v) =>
+  v == null ||
+  (typeof v === "number" &&
+    Number.isFinite(v) &&
+    v > 0 &&
+    v <= MAX_ENTRY_WEIGHT);
+
+const isValidStoredRow = (row) =>
+  row != null &&
+  typeof row === "object" &&
+  !Array.isArray(row) &&
+  typeof row.week === "number" &&
+  weekAccepted(row.week) &&
+  isValidStoredWeight(row.luke) &&
+  isValidStoredWeight(row.leia);
+
+/**
+ * Parse stored weight entries JSON. Returns `[]` for a stored empty array,
+ * the valid rows for a non-empty array with at least one valid row, or null
+ * when nothing usable is stored.
+ */
+export const parseStoredEntries = (raw) => {
+  if (typeof raw !== "string" || raw === "") return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  if (parsed.length === 0) return [];
+  const valid = parsed.filter(isValidStoredRow);
+  return valid.length > 0 ? valid : null;
+};
+
+/**
+ * Normalize a stored color preference to "auto", "light", or "dark".
+ */
+export const parseColorPref = (raw) =>
+  raw === "light" || raw === "dark" || raw === "auto" ? raw : "auto";
