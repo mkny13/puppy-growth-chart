@@ -14,7 +14,7 @@ import {
   fmtAge, fmtAgeShort, makeXS, makeYS, toD, bandPath, buildBand,
   lastWith, HALF_GROWN_W, fitDogs, computeYDomain,
   trendLinePath, layoutRightLabels, snapTooltip, parseWeight,
-  parseDateToWeek, parseEntryForm, rollDate, parseStoredEntries, parseColorPref,
+  parseDateToWeek, parseEntryForm, rollDate, msUntilNextMidnight, parseStoredEntries, parseColorPref,
   chartEndWeek, xTicksFor, viewRange,
 } from "./growth.js";
 
@@ -238,7 +238,11 @@ export default function GrowthChart() {
   }, [syncState]);
 
   useEffect(() => {
+    let timer;
     const syncToday = () => {
+      // Re-arm on every call: timers can drift while a machine sleeps.
+      clearTimeout(timer);
+      timer = setTimeout(syncToday, msUntilNextMidnight(new Date()));
       const nextToday = fmtDateLocal(new Date());
       const prevToday = todayRef.current;
       if (nextToday === prevToday) return;
@@ -249,9 +253,11 @@ export default function GrowthChart() {
     const onVis = () => {
       if (document.visibilityState === "visible") syncToday();
     };
+    syncToday();
     window.addEventListener("focus", syncToday);
     document.addEventListener("visibilitychange", onVis);
     return () => {
+      clearTimeout(timer);
       window.removeEventListener("focus", syncToday);
       document.removeEventListener("visibilitychange", onVis);
     };
