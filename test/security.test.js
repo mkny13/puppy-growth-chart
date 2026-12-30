@@ -39,9 +39,9 @@ function extractHost(urlStr) {
 describe('security and surface area audit (issue #70)', () => {
   const trackedFiles = getTrackedFiles();
 
-  it('(a) no tracked path matches (^|/)\\.env', () => {
-    const envPaths = trackedFiles.filter((path) => /(^|\/)\.env/.test(path));
-    expect(envPaths, `Found tracked .env files: ${envPaths.join(', ')}`).toEqual([]);
+  it('(a) no tracked path matches (^|/)(\\.env|\\.dev\\.vars)', () => {
+    const envPaths = trackedFiles.filter((path) => /(^|\/)(\.env|\.dev\.vars)/.test(path));
+    expect(envPaths, `Found tracked .env or .dev.vars files: ${envPaths.join(', ')}`).toEqual([]);
   });
 
   it('(b) no tracked file outside package-lock.json and data/ contains ghp_, github_pat_ or GITHUB_TOKEN=', () => {
@@ -172,10 +172,25 @@ describe('security and surface area audit (issue #70)', () => {
   });
 
   describe('negative and abuse tests for security boundaries', () => {
-    it('detects forbidden .env paths', () => {
-      const samplePaths = ['.env', 'src/.env', '.env.local', 'safe/path.js', 'nested/dir/.env.prod'];
-      const matched = samplePaths.filter((path) => /(^|\/)\.env/.test(path));
-      expect(matched).toEqual(['.env', 'src/.env', '.env.local', 'nested/dir/.env.prod']);
+    it('detects forbidden .env and .dev.vars paths', () => {
+      const samplePaths = [
+        '.env',
+        'src/.env',
+        '.env.local',
+        'worker/.dev.vars',
+        '.dev.vars.local',
+        'safe/path.js',
+        'nested/dir/.env.prod',
+      ];
+      const matched = samplePaths.filter((path) => /(^|\/)(\.env|\.dev\.vars)/.test(path));
+      expect(matched).toEqual([
+        '.env',
+        'src/.env',
+        '.env.local',
+        'worker/.dev.vars',
+        '.dev.vars.local',
+        'nested/dir/.env.prod',
+      ]);
     });
 
     it('detects forbidden credential patterns in arbitrary content', () => {

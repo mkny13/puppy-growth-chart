@@ -13,8 +13,9 @@ describe('vite targets this checkout', () => {
     expect(cfg.root).toBe(repoRoot);
     expect(resolve(cfg.root, 'index.html').startsWith(repoRoot)).toBe(true);
   });
-  it('keeps the GitHub Pages base path for builds and / for dev', async () => {
+  it('keeps the GitHub Pages base path for builds and preview, and / for dev', async () => {
     expect((await resolveConfig({ root: repoRoot }, 'build')).base).toBe('/puppy-growth-chart/');
+    expect((await resolveConfig({ root: repoRoot }, 'serve', 'production', undefined, true)).base).toBe('/puppy-growth-chart/');
     expect((await resolveConfig({ root: repoRoot }, 'serve')).base).toBe('/');
   });
 });

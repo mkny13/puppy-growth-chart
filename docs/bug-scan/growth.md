@@ -1,5 +1,7 @@
 # Bug scan: growth logic and weight-entry parsing (#105)
 
+> Historical, point-in-time report: line numbers and counts may have moved since it was written.
+
 Tests: `test/growth.test.js` ("bug scan" blocks). Status: OK / fixed / not fixed.
 
 - `dateToWeek`/`weekToDate` across DST (`src/growth.js:4-5`): OK. The form builds dates at noon, so a 1 h DST shift plus 0.01-week rounding never crosses a day; round-trip verified for 400 consecutive days. (A midnight date could drift, but nothing passes one.)

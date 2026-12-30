@@ -1,5 +1,7 @@
 # Token Economy / Quota & Performance Hygiene
 
+> Historical, point-in-time report: line numbers and counts may have moved since it was written.
+
 Audit of the four named areas for this repo (puppy-growth-chart, issue #110).
 Result: two areas needed code changes, two were found to already be at the
 minimum and were deliberately left alone.

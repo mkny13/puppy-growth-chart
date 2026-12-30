@@ -1,5 +1,7 @@
 # Test Suite Health & Flakiness Audit
 
+> Historical, point-in-time report: line numbers and counts may have moved since it was written.
+
 Audit performed as part of issue #65 to inspect test isolation, flakiness, execution time, and upstream contract validity for `puppy-growth-chart`.
 
 ## Findings
