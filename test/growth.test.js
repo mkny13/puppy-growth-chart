@@ -9,7 +9,7 @@ import {
   lastWith, fitDogs, computeYDomain,
   trendLinePath, layoutRightLabels, snapTooltip, MIN_LABEL_GAP,
   parseWeight, weekAccepted, BIRTH,
-  parseEntryForm, rollDate, parseStoredEntries, parseColorPref,
+  parseEntryForm, rollDate, msUntilNextMidnight, parseStoredEntries, parseColorPref,
   chartEndWeek, xTicksFor, viewRange, X_TICKS_ALL,
   MATURITY_K, MATURITY_T0, HALF_GROWN_W, X_ABS_MAX, PL, CW, PT, CH, SEED_ACTUAL,
 } from '../src/growth.js';
@@ -531,6 +531,34 @@ describe('rollDate', () => {
 
   it('keeps a user-picked date', () => {
     expect(rollDate('2026-05-28', '2026-06-01', '2026-06-02')).toBe('2026-05-28');
+  });
+});
+
+describe('msUntilNextMidnight', () => {
+  const lands = (now, expected) => {
+    const ms = msUntilNextMidnight(now);
+    expect(ms).toBeGreaterThan(0);
+    expect(fmtDateLocal(new Date(now.getTime() + ms))).toBe(expected);
+    return ms;
+  };
+
+  it('mid-day', () => {
+    const ms = lands(new Date(2026, 5, 1, 12, 0, 0, 0), '2026-06-02');
+    expect(ms).toBeGreaterThanOrEqual(12 * 3600_000);
+    expect(ms).toBeLessThan(12 * 3600_000 + 5000);
+  });
+
+  it('just before midnight', () => {
+    expect(lands(new Date(2026, 5, 1, 23, 59, 59, 999), '2026-06-02')).toBeLessThan(5000);
+  });
+
+  it('exact midnight waits for the following one', () => {
+    expect(lands(new Date(2026, 5, 1), '2026-06-02')).toBeGreaterThanOrEqual(24 * 3600_000);
+  });
+
+  it('month and year rollover', () => {
+    lands(new Date(2026, 5, 30, 18), '2026-07-01');
+    lands(new Date(2026, 11, 31, 18), '2027-01-01');
   });
 });
 

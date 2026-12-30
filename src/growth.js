@@ -5,6 +5,12 @@ export const dateToWeek = (d) => Math.round(((d - BIRTH) / MS_PER_WEEK) * 100) /
 export const weekToDate = (w) => new Date(BIRTH.getTime() + w * MS_PER_WEEK);
 export const fmtDateLocal = (d) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+// Delay until just after the next local midnight. Uses calendar arithmetic, not
+// +24h, so 23- and 25-hour DST days land correctly.
+export const msUntilNextMidnight = (now = new Date()) => {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return Math.max(0, next - now) + 1000;
+};
 export const fmtShort = (d) =>
   d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
