@@ -16,6 +16,10 @@ Pages, plus a tiny Cloudflare Worker (`worker/`, "puppy-growth-sync") that reads
 - `src/main.jsx` — entry point.
 - `worker/src/index.js` — the Worker. Config in `worker/wrangler.toml`.
 - `data/weights.json` — the only persistent app data (see below).
+- `scripts/` — `check-upstream-contract.mjs` (GitHub Contents API shape check).
+- `.github/workflows/upstream-contract.yml` — weekly scheduled upstream contract check (plus `ci.yml` and `deploy.yml`).
+- `.claude/hooks/` — local Claude Code hooks (Mahler coordination and `eslint_fix.py`).
+- `docs/` — historical audit/bug-scan reports and `docs/security/branch-protection.md`.
 - `test/` — Vitest: `growth`, `weights` (read-only data checks), `worker` (mocked fetch/env),
   `canary`, `sync`, `toolchain`, `docs`, `upstream-contract`, `security`.
 

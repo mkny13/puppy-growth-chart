@@ -3,6 +3,9 @@ dist
 .DS_Store
 .env
 .env.*
+.dev.vars
+.dev.vars.*
+.wrangler/
 *.log
 .vite
 .claude/settings.local.json

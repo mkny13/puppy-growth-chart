@@ -1,5 +1,7 @@
 # Bug Scan: Cloudflare Worker (`worker/src/index.js`)
 
+> Historical, point-in-time report: line numbers and counts may have moved since it was written.
+
 ## Suspects Probed
 
 - `validateBody`: `entries: []` — **OK** (accepted with 200; allows empty/cleared weight lists).

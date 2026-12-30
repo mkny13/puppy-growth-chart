@@ -6,7 +6,7 @@
 
 | Setting | Value | Why |
 | --- | --- | --- |
-| Required status check | `verify` (the job in `.github/workflows/ci.yml`: lint, tests, build) | Nothing merges unless CI is green. |
+| Required status check | `verify` (the job in `.github/workflows/ci.yml`: `npm audit --audit-level=high`, lint, tests, build) | Nothing merges unless CI is green. |
 | Squash merge | enabled | Mahler's conductor ships by squash merge. |
 | Enforce for admins | off | The Cloudflare Worker commits `data/weights.json` straight to `main` with a PAT; it must keep working. |
 | Required PR reviews | none | The conductor merges automatically on green CI. |
